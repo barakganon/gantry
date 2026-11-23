@@ -350,12 +350,15 @@ impl TermState {
         Point::new(self.term.bottommost_line(), self.term.last_column())
     }
 
-    /// Shift-click: stretch the selection, or select from where the last one started, to a viewport cell. `false`
-    /// when there is nothing to stretch from.
-    pub fn extend_selection(&mut self, col: u16, row: u16, right_half: bool) -> bool {
+    /// Shift-click: stretch the selection, or select from where the last one started, to a viewport cell; a column
+    /// block when `block`. `false` when there is nothing to stretch from.
+    pub fn extend_selection(&mut self, col: u16, row: u16, right_half: bool, block: bool) -> bool {
         if self.term.selection.is_none() {
             let Some((point, side)) = self.anchor else { return false };
             self.term.selection = Some(Selection::new(SelectionType::Simple, point, side));
+        }
+        if let Some(selection) = self.term.selection.as_mut().filter(|_| block) {
+            selection.ty = SelectionType::Block;
         }
         self.update_selection(col, row, right_half);
         true
@@ -912,13 +915,23 @@ mod tests {
     fn shift_click_selects_from_the_last_click() {
         let mut t = TermState::new(20, 2);
         t.feed(b"copy this text");
-        assert!(!t.extend_selection(8, 0, true), "nothing clicked yet");
+        assert!(!t.extend_selection(8, 0, true, false), "nothing clicked yet");
         t.start_selection(5, 0, false);
         t.clear_selection();
-        assert!(t.extend_selection(8, 0, true));
+        assert!(t.extend_selection(8, 0, true, false));
         assert_eq!(t.selection_text().as_deref(), Some("this"));
-        assert!(t.extend_selection(13, 0, true), "a selection stretches");
+        assert!(t.extend_selection(13, 0, true, false), "a selection stretches");
         assert_eq!(t.selection_text().as_deref(), Some("this text"));
+    }
+
+    #[test]
+    fn option_shift_click_selects_a_column_block() {
+        let mut t = TermState::new(20, 3);
+        t.feed(b"a: one\r\nb: two\r\nc: six");
+        t.start_selection_by(3, 0, false, 1, true);
+        t.clear_selection();
+        assert!(t.extend_selection(5, 2, true, true));
+        assert_eq!(t.selection_text().as_deref(), Some("one\ntwo\nsix"));
     }
 
     #[test]

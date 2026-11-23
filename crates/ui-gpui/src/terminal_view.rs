@@ -1080,8 +1080,8 @@ impl TerminalView {
             return;
         }
         if event.modifiers.shift
-            && !(event.modifiers.alt || event.modifiers.control)
-            && self.term.extend_selection(col, row, right_half)
+            && !event.modifiers.control
+            && self.term.extend_selection(col, row, right_half, event.modifiers.alt)
         {
             self.click_cell = None;
             self.prompt_select = None;
