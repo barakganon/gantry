@@ -176,30 +176,166 @@ pub fn row_presses(count: i32, app_cursor: bool) -> Vec<u8> {
     cursor_key(if count > 0 { 'B' } else { 'A' }, 1, app_cursor).repeat(count.unsigned_abs() as usize)
 }
 
-/// A newline after a list item on the prompt, as in Slack.
-#[derive(Debug, PartialEq, Eq)]
-pub enum ListItem {
-    /// Type this marker on the new line.
-    Next(String),
-    /// The item is empty: this many Backspaces remove its marker and end the list, with no newline.
-    End(usize),
+/// A list key on the prompt: a newline, Tab (a level down; `outline` numbers it `1.1.`) or Shift+Tab (a level up).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListKey {
+    /// Shift/Option+Enter.
+    Newline,
+    /// Tab, or Option+Tab when `outline`.
+    Indent {
+        /// Number the new level `1.1.`.
+        outline: bool,
+    },
+    /// Shift+Tab.
+    Outdent,
 }
 
-/// The list item `line` (prompt text up to the cursor, past the prompt's `>`) ends with, if it is one:
-/// `1. `/`1) ` count up, `- `, `* ` and `• ` repeat.
-pub fn list_item(line: &str) -> Option<ListItem> {
-    // Claude puts a no-break space after its `❯`.
-    let item = line.trim_start_matches(|ch: char| ch.is_whitespace() || matches!(ch, '>' | '❯' | '│'));
-    let (marker, rest) = item.split_once(' ')?;
-    let next = match marker {
-        "-" | "*" | "•" => format!("{marker} "),
+/// What a list key does: erase this many characters, maybe start a new line, then type `text`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ListEdit {
+    /// Backspaces first.
+    pub erase: usize,
+    /// Then a newline.
+    pub newline: bool,
+    /// Then this text.
+    pub text: String,
+}
+
+const LEVEL: usize = 3;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Marker {
+    Bullet(char),
+    Number(u32),
+    Outline(Vec<u32>),
+    Letter(u32),
+    Roman(u32),
+}
+
+struct Item {
+    indent: usize,
+    marker: Marker,
+    close: char,
+    empty: bool,
+}
+
+fn roman(mut n: u32) -> String {
+    let digits = [(10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i")];
+    let mut out = String::new();
+    for (value, text) in digits {
+        while n >= value {
+            out += text;
+            n -= value;
+        }
+    }
+    out
+}
+
+fn parse_roman(text: &str) -> Option<u32> {
+    (1..40).find(|&n| roman(n) == text)
+}
+
+/// A list item line, its prompt sign or indent (two cells) already cut off.
+fn item(line: &str) -> Option<Item> {
+    let indent = line.len() - line.trim_start_matches(' ').len();
+    let (marker, rest) = line[indent..].split_once(' ')?;
+    let mut close = '.';
+    let marker = match marker.chars().collect::<Vec<_>>()[..] {
+        [bullet @ ('-' | '*' | '•' | '◦')] => Marker::Bullet(bullet),
         _ => {
-            let number = marker.strip_suffix(['.', ')'])?;
-            let suffix = &marker[number.len()..];
-            format!("{}{suffix} ", number.parse::<u32>().ok()?.checked_add(1)?)
+            let body = marker.strip_suffix(['.', ')'])?;
+            close = marker.chars().last()?;
+            let roman_level = indent / LEVEL % 3 == 2;
+            if let Ok(n) = body.parse() {
+                Marker::Number(n)
+            } else if body.contains('.') && close == '.' {
+                Marker::Outline(body.split('.').map(str::parse).collect::<Result<_, _>>().ok()?)
+            } else if let Some(n) = parse_roman(body).filter(|_| roman_level || body.len() > 1) {
+                Marker::Roman(n)
+            } else if let [letter @ 'a'..='z'] = body.chars().collect::<Vec<_>>()[..] {
+                Marker::Letter(letter as u32 - 'a' as u32 + 1)
+            } else {
+                return None;
+            }
         }
     };
-    Some(if rest.trim().is_empty() { ListItem::End(item.chars().count()) } else { ListItem::Next(next) })
+    Some(Item { indent, marker, close, empty: rest.trim().is_empty() })
+}
+
+impl Marker {
+    fn next(&self) -> Marker {
+        match self {
+            Marker::Number(n) => Marker::Number(n + 1),
+            Marker::Letter(n) => Marker::Letter((n + 1).min(26)),
+            Marker::Roman(n) => Marker::Roman(n + 1),
+            Marker::Outline(parts) => {
+                let mut parts = parts.clone();
+                *parts.last_mut().unwrap() += 1;
+                Marker::Outline(parts)
+            }
+            bullet => bullet.clone(),
+        }
+    }
+
+    fn child(&self, outline: bool, indent: usize) -> Marker {
+        match self {
+            Marker::Number(n) if outline => Marker::Outline(vec![*n, 1]),
+            Marker::Outline(parts) if outline => Marker::Outline([parts.as_slice(), &[1]].concat()),
+            Marker::Bullet(_) | Marker::Outline(_) => self.clone(),
+            _ => [Marker::Number(1), Marker::Letter(1), Marker::Roman(1)][indent / LEVEL % 3].clone(),
+        }
+    }
+
+    fn text(&self, close: char) -> String {
+        match self {
+            Marker::Bullet(bullet) => format!("{bullet} "),
+            Marker::Number(n) => format!("{n}{close} "),
+            Marker::Letter(n) => format!("{}{close} ", char::from(b'a' + (*n - 1) as u8)),
+            Marker::Roman(n) => format!("{}{close} ", roman(*n)),
+            Marker::Outline(parts) => format!("{}. ", parts.iter().map(u32::to_string).collect::<Vec<_>>().join(".")),
+        }
+    }
+}
+
+/// What `key` does at the end of the prompt line `line` (text up to the cursor), with the input box's rows `above`
+/// it; each still starts with the prompt sign or the two-cell indent. Lists number `1.`, `a.`, `i.` by level, or
+/// `1.1.` in outline; a newline continues the item, and on an empty one goes a level up or ends the list. `None`
+/// leaves the key to the program.
+pub fn list_edit(above: &[String], line: &str, key: ListKey) -> Option<ListEdit> {
+    let cut = |line: &str| line.chars().skip(2).collect::<String>();
+    let line = cut(line);
+    let pad = |indent: usize| " ".repeat(indent);
+    let Some(current) = item(&line) else {
+        let indent = matches!(key, ListKey::Indent { outline: false })
+            && (line.ends_with(' ') && !line.trim().is_empty() || line.is_empty() && !above.is_empty());
+        return indent.then(|| ListEdit { erase: 0, newline: false, text: pad(LEVEL) });
+    };
+    let erase = line.chars().count();
+    let items = || above.iter().rev().filter_map(|row| item(&cut(row)));
+    let replace = |indent: usize, marker: Marker, close: char| {
+        Some(ListEdit { erase, newline: false, text: pad(indent) + &marker.text(close) })
+    };
+    match key {
+        ListKey::Newline if !current.empty => Some(ListEdit {
+            erase: 0,
+            newline: true,
+            text: pad(current.indent) + &current.marker.next().text(current.close),
+        }),
+        ListKey::Newline if current.indent == 0 => Some(ListEdit { erase, newline: false, text: String::new() }),
+        ListKey::Indent { outline } if current.empty => {
+            let parent = items().find(|above| above.indent == current.indent);
+            let (marker, close) = parent.map_or((current.marker, current.close), |parent| (parent.marker, parent.close));
+            let indent = current.indent + LEVEL;
+            replace(indent, marker.child(outline, indent), close)
+        }
+        ListKey::Outdent | ListKey::Newline if current.empty && current.indent > 0 => {
+            match items().find(|above| above.indent < current.indent) {
+                Some(parent) => replace(parent.indent, parent.marker.next(), parent.close),
+                None => replace(current.indent.saturating_sub(LEVEL), current.marker, current.close),
+            }
+        }
+        _ => None,
+    }
 }
 
 fn cursor_key(letter: char, m: u8, app_cursor: bool) -> Vec<u8> {
@@ -354,15 +490,38 @@ mod tests {
 
     #[test]
     fn list_items_continue_and_end() {
-        assert_eq!(list_item("> 1. buy milk"), Some(ListItem::Next("2. ".into())));
-        assert_eq!(list_item("  9) ok"), Some(ListItem::Next("10) ".into())));
-        assert_eq!(list_item("❯ - a"), Some(ListItem::Next("- ".into())));
-        assert_eq!(list_item("❯\u{a0}1. foo"), Some(ListItem::Next("2. ".into())), "as Claude draws it");
-        assert_eq!(list_item("  • שלום"), Some(ListItem::Next("• ".into())));
-        assert_eq!(list_item("  3. "), Some(ListItem::End(3)));
-        assert_eq!(list_item("> fix 1. bug"), None);
-        assert_eq!(list_item("> 1.5 x"), None);
-        assert_eq!(list_item("> hello"), None);
-        assert_eq!(list_item("> 1."), None);
+        let next = |line: &str| list_edit(&[], line, ListKey::Newline);
+        let typed = |text: &str| Some(ListEdit { erase: 0, newline: true, text: text.into() });
+        assert_eq!(next("> 1. buy milk"), typed("2. "));
+        assert_eq!(next("  9) ok"), typed("10) "));
+        assert_eq!(next("❯ - a"), typed("- "));
+        assert_eq!(next("❯\u{a0}1. foo"), typed("2. "), "as Claude draws it");
+        assert_eq!(next("  • שלום"), typed("• "));
+        assert_eq!(next("     b. x"), typed("   c. "));
+        assert_eq!(next("        ii. x"), typed("      iii. "));
+        assert_eq!(next("     1.2. x"), typed("   1.3. "));
+        assert_eq!(next("  3. "), Some(ListEdit { erase: 3, newline: false, text: String::new() }));
+        assert_eq!(next("> fix 1. bug"), None);
+        assert_eq!(next("> hello"), None);
+        assert_eq!(next("> 1."), None);
     }
+
+    #[test]
+    fn tab_and_shift_tab_move_an_empty_item_between_levels() {
+        let rows = |rows: &[&str]| rows.iter().map(|row| row.to_string()).collect::<Vec<_>>();
+        let edit = |erase, text: &str| Some(ListEdit { erase, newline: false, text: text.into() });
+        let above = rows(&["❯ 1. fruit"]);
+        assert_eq!(list_edit(&above, "  2. ", ListKey::Indent { outline: false }), edit(3, "   a. "));
+        assert_eq!(list_edit(&above, "  2. ", ListKey::Indent { outline: true }), edit(3, "   1.1. "));
+        let above = rows(&["❯ 1. fruit", "     a. apple", "        i. green"]);
+        assert_eq!(list_edit(&above, "        ii. ", ListKey::Outdent), edit(10, "   b. "));
+        assert_eq!(list_edit(&above, "     b. ", ListKey::Outdent), edit(6, "2. "), "back to the first level");
+        assert_eq!(list_edit(&above, "     b. ", ListKey::Newline), edit(6, "2. "), "Enter on an empty item too");
+        assert_eq!(list_edit(&above, "  2. ", ListKey::Outdent), None, "Shift+Tab stays Claude's at the top");
+        assert_eq!(list_edit(&above, "  2. x", ListKey::Indent { outline: false }), None);
+        assert_eq!(list_edit(&[], "> some text ", ListKey::Indent { outline: false }), edit(0, "   "));
+        assert_eq!(list_edit(&[], "> @src/ma", ListKey::Indent { outline: false }), None, "Tab completes");
+        assert_eq!(list_edit(&[], "> ", ListKey::Indent { outline: false }), None);
+    }
+
 }

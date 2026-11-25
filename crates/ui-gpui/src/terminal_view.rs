@@ -16,7 +16,7 @@ use app_core::dialogs::{BarState, BarTone, PaneBar, pane_bar};
 use app_core::host_state::HostCard;
 use app_core::image_paste;
 use app_core::input::{
-    KeyInput, ListItem, arrow_presses, closing_pair, edit_bytes, encode_key, list_item, row_presses, wrap_selection,
+    KeyInput, ListKey, arrow_presses, closing_pair, edit_bytes, encode_key, list_edit, row_presses, wrap_selection,
 };
 use app_core::layout::{PaneSize, grid_dims};
 use app_core::menus::{self, MenuAction};
@@ -606,15 +606,15 @@ impl TerminalView {
         Some(bytes)
     }
 
-    /// A newline after a list item on a Claude prompt starts the next item; after an empty one it ends the list.
-    fn continue_list(&self, newline: &KeyInput) -> Option<Vec<u8>> {
+    /// A list key on a Claude prompt: a newline starts the next item, Tab and Shift+Tab move an empty one between
+    /// levels.
+    fn continue_list(&self, input: &KeyInput, key: ListKey) -> Option<Vec<u8>> {
         if !self.launch.is_claude() {
             return None;
         }
-        Some(match list_item(&self.term.prompt_text_at_end()?)? {
-            ListItem::Next(marker) => [encode_key(newline, self.term.key_modes())?, marker.into_bytes()].concat(),
-            ListItem::End(length) => vec![0x7f; length],
-        })
+        let edit = list_edit(&self.term.input_box_rows_above(), &self.term.prompt_text_at_end()?, key)?;
+        let newline = if edit.newline { encode_key(input, self.term.key_modes())? } else { Vec::new() };
+        Some([vec![0x7f; edit.erase], newline, edit.text.into_bytes()].concat())
     }
 
     fn send_input(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
@@ -681,10 +681,14 @@ impl TerminalView {
             cx.stop_propagation();
             return;
         }
-        if input.key == "enter"
-            && (input.shift || input.alt)
-            && !(input.ctrl || input.platform)
-            && let Some(bytes) = self.continue_list(&input)
+        let list_key = match input.key.as_str() {
+            "enter" if input.shift || input.alt => Some(ListKey::Newline),
+            "tab" if input.shift => Some(ListKey::Outdent),
+            "tab" => Some(ListKey::Indent { outline: input.alt }),
+            _ => None,
+        };
+        if let Some(key) = list_key.filter(|_| !(input.ctrl || input.platform))
+            && let Some(bytes) = self.continue_list(&input, key)
         {
             self.send_input(&bytes, cx);
             cx.stop_propagation();

@@ -469,6 +469,12 @@ impl TermState {
         Some(self.input_box_rows()?.map(|row| self.row_text(row as u16) + "\n").collect())
     }
 
+    /// The rows of Claude's input box above the cursor's.
+    pub fn input_box_rows_above(&self) -> Vec<String> {
+        let (Some(rows), Some((cursor, _))) = (self.input_box_rows(), self.prompt_cursor()) else { return Vec::new() };
+        (rows.start..cursor).map(|row| self.row_text(row as u16)).collect()
+    }
+
     fn input_box_rows(&self) -> Option<std::ops::Range<usize>> {
         let (row, _) = self.prompt_cursor()?;
         let rule = |row: usize| self.row_text(row as u16).starts_with('─');
