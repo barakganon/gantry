@@ -414,6 +414,24 @@ impl SettingsView {
             self.switch("animate-ui", 0, animate, window, cx, change(move |settings| settings.animate_ui = !animate));
         let animate_reset =
             self.reset_slot("reset-animate-ui", 0, settings, |s| s.animate_ui, |s, v| s.animate_ui = v, window, cx);
+        let in_projects = settings.accounts_in_projects;
+        let in_projects_toggle = self.switch(
+            "accounts-in-projects",
+            0,
+            in_projects,
+            window,
+            cx,
+            change(move |settings| settings.accounts_in_projects = !in_projects),
+        );
+        let in_projects_reset = self.reset_slot(
+            "reset-accounts-in-projects",
+            0,
+            settings,
+            |s| s.accounts_in_projects,
+            |s, v| s.accounts_in_projects = v,
+            window,
+            cx,
+        );
         group(
             theme,
             "Interface",
@@ -433,6 +451,14 @@ impl SettingsView {
                     "The ring around the selected row. The first swatch is the theme's accent.",
                     swatches,
                     selection_reset,
+                ),
+                row(
+                    theme,
+                    "Accounts inside projects",
+                    "With two or more accounts, list each project once in the sidebar, with its accounts under it. \
+                     Off lists the accounts on top, each with its projects.",
+                    in_projects_toggle,
+                    in_projects_reset,
                 ),
             ],
         )

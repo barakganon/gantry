@@ -367,7 +367,7 @@ impl SidebarView {
 
     /// "▾" beside "New session": start it with another account or agent. `None` with nothing to choose.
     fn new_with_button(&self, scale: f32, theme: &Theme, cx: &mut Context<Self>) -> Option<Stateful<gpui::Div>> {
-        if menus::new_session_menu(cx.global::<SettingsStore>().settings(), None).is_empty() {
+        if menus::new_session_menu(cx.global::<SettingsStore>().settings(), None, None).is_empty() {
             return None;
         }
         Some(
@@ -382,7 +382,7 @@ impl SidebarView {
                     folder: None,
                 }))
                 .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-                    let items = menus::new_session_menu(cx.global::<SettingsStore>().settings(), None);
+                    let items = menus::new_session_menu(cx.global::<SettingsStore>().settings(), None, None);
                     let focus = cx.focus_handle();
                     focus.focus(window, cx);
                     this.menu = Some(OpenMenu::new(items, event.position(), focus));
@@ -884,8 +884,9 @@ impl SidebarView {
     }
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {
-        let (accounts, dir_paths, folders, default, agents) = {
+        let (accounts, dir_paths, folders, default, agents, accounts_in_projects) = {
             let settings = cx.global::<SettingsStore>().settings();
+            let in_projects = settings.accounts_in_projects;
             let home = std::env::home_dir();
             let dirs = ClaudeDirs::from_settings(settings, None, home.as_deref());
             let folders: Vec<(PathBuf, usize)> = settings
@@ -909,7 +910,8 @@ impl SidebarView {
                     Some((agent.name.clone(), dirs.dirs.iter().position(|dir| dir.name == *account)?))
                 })
                 .collect();
-            (accounts, dirs.dirs.into_iter().map(|dir| dir.path).collect::<Vec<_>>(), folders, dirs.default, agents)
+            let dir_paths = dirs.dirs.into_iter().map(|dir| dir.path).collect::<Vec<_>>();
+            (accounts, dir_paths, folders, dirs.default, agents, in_projects)
         };
         let account_of = |agent: Option<&str>, dir: Option<&Path>, cwd: &Path| {
             let agent = agent.and_then(|agent| agents.iter().find(|(name, _)| name == agent)).map(|(_, index)| *index);
@@ -947,6 +949,7 @@ impl SidebarView {
                     saved_order: &self.saved_order,
                     now_ms,
                     accounts: &accounts,
+                    accounts_in_projects,
                     account_of: &account_of,
                 };
                 session_tree::active(&input, arrivals, order)
@@ -1830,9 +1833,10 @@ impl SidebarView {
                 .map(|label| div().flex_none().text_xs().text_color(rgb(theme.tokens.muted)).child(label))
         };
         match &row.kind {
-            RowKind::Account { name, expanded, urgent, working } => {
+            RowKind::Account { name, within, expanded, urgent, working } => {
                 let dot = urgent.map(|tone| theme.tone(tone).dot).or(working.then(|| theme.tone(Tone::Working).dot));
-                base.pl(theme.ui(lerp(HEADING_INSET, TILE_EDGE, amount)) + px(PILL_INSET))
+                let nest = if within.is_some() { 14. * (1. - amount) } else { 0. };
+                base.pl(theme.ui(lerp(HEADING_INSET, TILE_EDGE, amount) + nest) + px(PILL_INSET))
                     .pr(theme.ui(10.))
                     .gap(theme.ui(6.))
                     .child(
@@ -1850,6 +1854,13 @@ impl SidebarView {
                     // "+": a new session in this account.
                     .child({
                         let account = name.clone();
+                        // Inside a folder project: start right there.
+                        let here = within
+                            .clone()
+                            .filter(|path| !gantry_project::is_key(path))
+                            .map(|path| split_project_key(&path))
+                            .filter(|(host, _)| host.is_local())
+                            .map(|(_, dir)| dir);
                         div()
                             .id(("account-new", index))
                             .flex_none()
@@ -1864,7 +1875,7 @@ impl SidebarView {
                                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                                     cx.stop_propagation();
                                     let settings = cx.global::<SettingsStore>().settings();
-                                    let items = menus::new_session_menu(settings, Some(&account));
+                                    let items = menus::new_session_menu(settings, Some(&account), here.as_deref());
                                     let focus = cx.focus_handle();
                                     focus.focus(window, cx);
                                     this.menu = Some(OpenMenu::new(items, event.position, focus));

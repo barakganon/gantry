@@ -464,6 +464,8 @@ pub struct Settings {
     pub animate_working: bool,
     /// Whether splits slide in and menus, overlays and cards fade in.
     pub animate_ui: bool,
+    /// Sidebar with two or more accounts: each project once, its accounts under it (else accounts on top).
+    pub accounts_in_projects: bool,
     /// Whether Gantry asks GitHub for a newer release (when it opens, then every few hours).
     pub check_for_updates: bool,
     /// Whether a newer release this Gantry can install is downloaded and installed as soon as a check finds it
@@ -540,6 +542,7 @@ impl Default for Settings {
             project_colors: ProjectColors::default(),
             animate_working: true,
             animate_ui: true,
+            accounts_in_projects: false,
             check_for_updates: true,
             auto_install_updates: false,
             setup_done: false,
@@ -982,6 +985,7 @@ impl Reader {
         let ui_font_size = self.number(raw, "", "uiFontSize", 14.0, (11.0, 20.0)) as f32;
         let animate_working = self.bool(raw, "", "animateWorking", true);
         let animate_ui = self.bool(raw, "", "animateUi", true);
+        let accounts_in_projects = self.bool(raw, "", "accountsInProjects", false);
         let check_for_updates = self.bool(raw, "", "checkForUpdates", true);
         let auto_install_updates = self.bool(raw, "", "autoInstallUpdates", false);
         let setup_done = self.bool(raw, "", "setupDone", false);
@@ -1104,6 +1108,7 @@ impl Reader {
             project_colors,
             animate_working,
             animate_ui,
+            accounts_in_projects,
             check_for_updates,
             auto_install_updates,
             setup_done,
@@ -1263,6 +1268,8 @@ fn leaves(settings: &Settings) -> Vec<(Vec<&'static str>, Value, bool)> {
     add(&["projectColors", "folders"], Value::Object(colors), !settings.project_colors.folders.is_empty());
     add(&["animateWorking"], settings.animate_working.into(), settings.animate_working != default.animate_working);
     add(&["animateUi"], settings.animate_ui.into(), settings.animate_ui != default.animate_ui);
+    let in_projects = settings.accounts_in_projects;
+    add(&["accountsInProjects"], in_projects.into(), in_projects != default.accounts_in_projects);
     add(
         &["checkForUpdates"],
         settings.check_for_updates.into(),

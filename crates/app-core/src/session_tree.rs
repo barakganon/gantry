@@ -227,6 +227,8 @@ pub struct ActiveInput<'a> {
     pub now_ms: u64,
     /// Claude accounts (config dir names); with two or more, projects are listed under their account's heading.
     pub accounts: &'a [String],
+    /// List each project once with its accounts under it, instead of the accounts on top.
+    pub accounts_in_projects: bool,
     /// The index in `accounts` of an entry: by its agent's account, else its Claude config dir, else its directory.
     pub account_of: &'a AccountOf<'a>,
 }
@@ -234,9 +236,12 @@ pub struct ActiveInput<'a> {
 /// An entry's account index from its agent's name, its Claude config dir and its directory.
 pub type AccountOf<'a> = dyn Fn(Option<&str>, Option<&Path>, &Path) -> usize + 'a;
 
-/// The collapse key of an account's heading.
-pub fn account_key(name: &str) -> PathBuf {
-    PathBuf::from(format!("\0account/{name}"))
+/// The collapse key of an account's heading, on top or inside the project `within`.
+pub fn account_key(name: &str, within: Option<&Path>) -> PathBuf {
+    match within {
+        None => PathBuf::from(format!("\0account/{name}")),
+        Some(project) => PathBuf::from(format!("\0account/{name}/{}", project.display())),
+    }
 }
 
 /// Project roots of directories, cached (finding one stats parent directories).
@@ -558,10 +563,12 @@ pub fn tab_group_edges(rows: &[Row], index: usize) -> Option<GroupEdges> {
 /// What a row shows.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RowKind {
-    /// A Claude account's heading, over its projects.
+    /// A Claude account's heading, over its projects, or inside a project over its rows there.
     Account {
         /// The account's name.
         name: String,
+        /// The project it is inside of (accounts listed inside projects).
+        within: Option<PathBuf>,
         /// Its projects are shown.
         expanded: bool,
         /// The most urgent tone among its projects.
@@ -638,8 +645,8 @@ pub enum RowKind {
 /// Identifies a row across rebuilds (for keeping the selection).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum RowKey {
-    /// Account heading.
-    Account(String),
+    /// Account heading, with the project it is inside of.
+    Account(String, Option<PathBuf>),
     /// Project heading.
     Project(PathBuf),
     /// Session.
@@ -698,7 +705,7 @@ impl Row {
     /// Identity of this row.
     pub fn key(&self) -> RowKey {
         match &self.kind {
-            RowKind::Account { name, .. } => RowKey::Account(name.clone()),
+            RowKind::Account { name, within, .. } => RowKey::Account(name.clone(), within.clone()),
             RowKind::Project { path, .. } => RowKey::Project(path.clone()),
             RowKind::Session { session, .. } => RowKey::Session(session.id.clone()),
             RowKind::Pane { entry, .. } => RowKey::Leaf(entry.leaf),
@@ -717,7 +724,7 @@ impl Row {
     /// What activating this row does.
     pub fn activation(&self) -> Activation {
         match &self.kind {
-            RowKind::Account { name, .. } => Activation::ToggleProject(account_key(name)),
+            RowKind::Account { name, within, .. } => Activation::ToggleProject(account_key(name, within.as_deref())),
             RowKind::Project { path, .. } => Activation::ToggleProject(path.clone()),
             RowKind::Pane { entry, .. } => Activation::FocusLeaf(entry.leaf),
             RowKind::Tab { focused, .. } => Activation::FocusLeaf(*focused),
@@ -1020,7 +1027,10 @@ pub fn active<'a>(input: &'a ActiveInput<'a>, arrivals: &mut Arrivals, order: &m
         }
     }
     order.update(&shown, filtering);
-    projects.sort_by_key(|((account, path), _)| (*account, order.position(path)));
+    match input.accounts_in_projects {
+        true => projects.sort_by_key(|((account, path), _)| (order.position(path), *account)),
+        false => projects.sort_by_key(|((account, path), _)| (*account, order.position(path))),
+    }
     // Rows of a group that belong to another project are labelled with it, so name those projects too.
     let mut paths = shown;
     for (_, items) in &projects {
@@ -1108,18 +1118,58 @@ pub fn active<'a>(input: &'a ActiveInput<'a>, arrivals: &mut Arrivals, order: &m
     if !sections {
         return blocks.into_iter().flat_map(|(.., rows)| rows).collect();
     }
+    if input.accounts_in_projects {
+        return accounts_inside(blocks, input, filtering);
+    }
     let mut rows = Vec::new();
     for (index, name) in input.accounts.iter().enumerate() {
         let mine: Vec<_> = blocks.iter_mut().filter(|(account, ..)| *account == index).collect();
         if mine.is_empty() {
             continue;
         }
-        let expanded = filtering || !input.toggled.contains(&account_key(name));
+        let expanded = filtering || !input.toggled.contains(&account_key(name, None));
         let urgent = most_urgent(mine.iter().filter_map(|(_, urgent, ..)| *urgent));
         let working = mine.iter().any(|(_, _, working, _)| *working);
-        rows.push(Row::new(RowKind::Account { name: name.clone(), expanded, urgent, working }));
+        rows.push(Row::new(RowKind::Account { name: name.clone(), within: None, expanded, urgent, working }));
         if expanded {
             mine.into_iter().for_each(|(.., block)| rows.append(block));
+        }
+    }
+    rows
+}
+
+/// Accounts inside projects: one heading per project (blocks of the same project are adjacent), then an account
+/// heading over each account's rows in it.
+fn accounts_inside(
+    blocks: Vec<(usize, Option<Tone>, bool, Vec<Row>)>,
+    input: &ActiveInput<'_>,
+    filtering: bool,
+) -> Vec<Row> {
+    let mut rows: Vec<Row> = Vec::new();
+    let mut heading_at = 0;
+    for (account, urgent, working, block) in blocks {
+        let mut block = block.into_iter();
+        let Some(heading) = block.next() else { continue };
+        let RowKind::Project { path, .. } = &heading.kind else { continue };
+        let path = path.clone();
+        let same = matches!(&rows.get(heading_at).map(|row| &row.kind), Some(RowKind::Project { path: last, .. }) if *last == path);
+        if same {
+            if let RowKind::Project { urgent: all, working: any, .. } = &mut rows[heading_at].kind {
+                *all = most_urgent(all.iter().copied().chain(urgent));
+                *any |= working;
+            }
+        } else {
+            heading_at = rows.len();
+            rows.push(heading);
+        }
+        let RowKind::Project { expanded: true, .. } = rows[heading_at].kind else { continue };
+        let name = input.accounts[account].clone();
+        let expanded = filtering || !input.toggled.contains(&account_key(&name, Some(&path)));
+        let mut sub = Row::new(RowKind::Account { name, within: Some(path.clone()), expanded, urgent, working });
+        sub.project = Some(path);
+        rows.push(sub);
+        if expanded {
+            rows.extend(block);
         }
     }
     rows
@@ -1474,6 +1524,7 @@ mod tests {
         session_projects: BTreeMap<String, String>,
         gantry_projects: Vec<String>,
         accounts: Vec<String>,
+        in_projects: bool,
     }
 
     impl Fixture {
@@ -1499,6 +1550,7 @@ mod tests {
                 saved_order: &self.saved,
                 now_ms: NOW,
                 accounts: &self.accounts,
+                accounts_in_projects: self.in_projects,
                 account_of: &|agent, dir, cwd| match (agent, dir) {
                     (Some(agent), _) => usize::from(agent == "Codex (personal)"),
                     (_, Some(dir)) => usize::from(dir == Path::new("/home/me/.claude-personal")),
@@ -1512,7 +1564,10 @@ mod tests {
             self.rows()
                 .iter()
                 .map(|row| match &row.kind {
-                    RowKind::Account { name, expanded, .. } => format!("{} {name}", if *expanded { "▼" } else { "▶" }),
+                    RowKind::Account { name, expanded, within, .. } => {
+                        let indent = if within.is_some() { "  " } else { "" };
+                        format!("{indent}{} {name}", if *expanded { "▼" } else { "▶" })
+                    }
                     RowKind::Project { label, expanded, .. } => {
                         format!("{} {label}", if *expanded { "▾" } else { "▸" })
                     }
@@ -1550,7 +1605,7 @@ mod tests {
                 "  p (Idle · 1m)",
             ]
         );
-        fixture.toggled.insert(account_key("Personal"));
+        fixture.toggled.insert(account_key("Personal", None));
         assert_eq!(fixture.outline(), vec!["▼ Work", "▾ app", "  w (Idle · 1m)", "▶ Personal"]);
     }
 
@@ -1574,6 +1629,21 @@ mod tests {
                 "  leaf 3 (Codex (personal))"
             ]
         );
+        fixture.in_projects = true;
+        assert_eq!(
+            fixture.outline(),
+            vec![
+                "▾ app",
+                "  ▼ Work",
+                "  leaf 2 (Codex)",
+                "  w (Idle · 1m)",
+                "  ▼ Personal",
+                "  leaf 3 (Codex (personal))"
+            ],
+            "accounts inside projects"
+        );
+        fixture.toggled.insert(account_key("Work", Some(Path::new("/r/app"))));
+        assert_eq!(fixture.outline(), vec!["▾ app", "  ▶ Work", "  ▼ Personal", "  leaf 3 (Codex (personal))"]);
     }
 
     #[test]
