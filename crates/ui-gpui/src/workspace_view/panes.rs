@@ -16,7 +16,7 @@ use protocol::host::{HostId, PaneKey};
 use protocol::message::{ContainerChoice, SessionInfo};
 
 use app_core::session_tree::{PaneEntry, TabEntry};
-use app_core::settings::ShellSettings;
+use app_core::settings::{AGENT_ENV, ShellSettings};
 
 use crate::recents_view::ProjectMembership;
 use crate::settings_store::{SettingsStore, dir_badge_for};
@@ -460,6 +460,8 @@ impl WorkspaceView {
                     container: leaf.launch.container.clone(),
                     color: leaf.color,
                     project: leaf.project.clone(),
+                    claude_dir: leaf.launch.claude_dir.clone(),
+                    agent: leaf.launch.env.iter().find(|(key, _)| key == AGENT_ENV).map(|(_, name)| name.clone()),
                 }
             })
             .collect();

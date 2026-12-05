@@ -61,6 +61,10 @@ pub struct PaneEntry {
     pub color: Option<Tint>,
     /// The Gantry project the user put the pane in (display name).
     pub project: Option<String>,
+    /// The Claude config dir it was started with (`None` = the default).
+    pub claude_dir: Option<PathBuf>,
+    /// The other agent it runs (its name in the settings), if any.
+    pub agent: Option<String>,
 }
 
 /// What keeps an Active entry's place in the list: its leaf, or (outside Gantry) its session.
@@ -223,9 +227,12 @@ pub struct ActiveInput<'a> {
     pub now_ms: u64,
     /// Claude accounts (config dir names); with two or more, projects are listed under their account's heading.
     pub accounts: &'a [String],
-    /// The index in `accounts` of a session's config dir (`None` for a shell), else of its directory.
-    pub account_of: &'a dyn Fn(Option<&Path>, &Path) -> usize,
+    /// The index in `accounts` of an entry: by its agent's account, else its Claude config dir, else its directory.
+    pub account_of: &'a AccountOf<'a>,
 }
+
+/// An entry's account index from its agent's name, its Claude config dir and its directory.
+pub type AccountOf<'a> = dyn Fn(Option<&str>, Option<&Path>, &Path) -> usize + 'a;
 
 /// The collapse key of an account's heading.
 pub fn account_key(name: &str) -> PathBuf {
@@ -842,6 +849,8 @@ struct Entry<'a> {
     /// `last_active_ms`; panes the session list does not know count as active now.
     activity: u64,
     kind: EntryKind<'a>,
+    /// Index of its account in `ActiveInput::accounts` (0 without sections).
+    account: usize,
 }
 
 enum EntryKind<'a> {
@@ -854,6 +863,10 @@ pub fn active<'a>(input: &'a ActiveInput<'a>, arrivals: &mut Arrivals, order: &m
     let by_id: HashMap<(&HostId, &str), &SessionInfo> =
         input.sessions.iter().map(|s| ((&s.host, s.id.as_str()), *s)).collect();
     let member = |pane: &'a PaneEntry, session: Option<&str>| member_project(input, pane, session);
+    let sections = input.accounts.len() >= 2;
+    let account_of = |agent: Option<&str>, dir: Option<&Path>, cwd: &Path| {
+        if sections { (input.account_of)(agent, dir, cwd) } else { 0 }
+    };
     let mut entries: Vec<Entry<'_>> = Vec::new();
     let mut in_leaves: HashSet<(&HostId, &str)> = HashSet::new();
     for pane in input.panes {
@@ -862,6 +875,7 @@ pub fn active<'a>(input: &'a ActiveInput<'a>, arrivals: &mut Arrivals, order: &m
                 in_leaves.insert((&session.host, session.id.as_str()));
                 let title = session_title(session);
                 let kind = EntryKind::Session { session, leaf: Some(pane) };
+                let dir = session.claude_dir.as_deref().or(pane.claude_dir.as_deref());
                 entries.push(Entry {
                     key: EntryKey::Leaf(pane.leaf),
                     host: &session.host,
@@ -870,6 +884,7 @@ pub fn active<'a>(input: &'a ActiveInput<'a>, arrivals: &mut Arrivals, order: &m
                     title,
                     activity: session.last_active_ms,
                     kind,
+                    account: account_of(pane.agent.as_deref(), dir, &session.cwd),
                 });
             }
             None => {
@@ -882,6 +897,7 @@ pub fn active<'a>(input: &'a ActiveInput<'a>, arrivals: &mut Arrivals, order: &m
                     title,
                     activity: u64::MAX,
                     kind: EntryKind::Pane(pane),
+                    account: account_of(pane.agent.as_deref(), pane.claude_dir.as_deref(), &pane.cwd),
                 });
             }
         }
@@ -899,6 +915,7 @@ pub fn active<'a>(input: &'a ActiveInput<'a>, arrivals: &mut Arrivals, order: &m
             title: session_title(session),
             activity: session.last_active_ms,
             kind,
+            account: account_of(None, session.claude_dir.as_deref(), &session.cwd),
         });
     }
     // New keys are numbered oldest first, so that at startup newer leaves sit above older ones and leaves above
@@ -918,8 +935,11 @@ pub fn active<'a>(input: &'a ActiveInput<'a>, arrivals: &mut Arrivals, order: &m
         Some(name) => gantry_project::key(name),
         None => (input.project_of)(entry.host, entry.cwd),
     };
-    let leaf_project: HashMap<NodeId, PathBuf> =
-        entries.iter().filter_map(|entry| Some((leaf_of(&entry.key)?, project_of_entry(entry)))).collect();
+    // A project is listed once per account it has entries of.
+    let leaf_project: HashMap<NodeId, (usize, PathBuf)> = entries
+        .iter()
+        .filter_map(|entry| Some((leaf_of(&entry.key)?, (entry.account, project_of_entry(entry)))))
+        .collect();
     let leaf_titles: HashMap<NodeId, &str> =
         entries.iter().filter_map(|entry| Some((leaf_of(&entry.key)?, entry.title))).collect();
     let mut groups: Vec<Group<'_>> = Vec::new();
@@ -945,17 +965,17 @@ pub fn active<'a>(input: &'a ActiveInput<'a>, arrivals: &mut Arrivals, order: &m
         entries.iter().map(|entry| keep_text(entry.title, entry.cwd, entry.gantry, input.home)),
     );
     let filtering = fuzzy.is_some();
-    let mut by_project: HashMap<PathBuf, Vec<Entry<'_>>> = HashMap::new();
+    let mut by_project: HashMap<(usize, PathBuf), Vec<Entry<'_>>> = HashMap::new();
     for entry in entries {
         if !keep(&mut fuzzy, entry.title, entry.cwd, entry.gantry, input.home) {
             continue;
         }
         match leaf_of(&entry.key).and_then(|leaf| group_of.get(&leaf)) {
             Some(&group) => groups[group].members.push(entry),
-            None => by_project.entry(project_of_entry(&entry)).or_default().push(entry),
+            None => by_project.entry((entry.account, project_of_entry(&entry))).or_default().push(entry),
         }
     }
-    let mut items_of: HashMap<PathBuf, Vec<Item<'_>>> = HashMap::new();
+    let mut items_of: HashMap<(usize, PathBuf), Vec<Item<'_>>> = HashMap::new();
     for (path, entries) in by_project {
         items_of.insert(path, entries.into_iter().map(Item::Single).collect());
     }
@@ -966,10 +986,13 @@ pub fn active<'a>(input: &'a ActiveInput<'a>, arrivals: &mut Arrivals, order: &m
     }
     if !filtering {
         for name in input.gantry_projects {
-            items_of.entry(gantry_project::key(name)).or_default();
+            let key = gantry_project::key(name);
+            if !items_of.keys().any(|(_, path)| *path == key) {
+                items_of.entry((account_of(None, None, &key), key)).or_default();
+            }
         }
     }
-    let mut projects: Vec<(PathBuf, Vec<Item<'_>>)> = items_of.into_iter().collect();
+    let mut projects: Vec<((usize, PathBuf), Vec<Item<'_>>)> = items_of.into_iter().collect();
     // Tabs the user placed come below the new ones (newest first), in their saved order; outside sessions have no
     // saved place.
     for (_, items) in &mut projects {
@@ -990,10 +1013,16 @@ pub fn active<'a>(input: &'a ActiveInput<'a>, arrivals: &mut Arrivals, order: &m
         sessions.map(|entry| entry.activity).max().unwrap_or(u64::MAX)
     };
     projects.sort_by(|(a_path, a), (b_path, b)| latest(b).cmp(&latest(a)).then_with(|| a_path.cmp(b_path)));
-    order.update(&projects.iter().map(|(path, _)| path.clone()).collect::<Vec<_>>(), filtering);
-    projects.sort_by_key(|(path, _)| order.position(path));
+    let mut shown: Vec<PathBuf> = Vec::new();
+    for ((_, path), _) in &projects {
+        if !shown.contains(path) {
+            shown.push(path.clone());
+        }
+    }
+    order.update(&shown, filtering);
+    projects.sort_by_key(|((account, path), _)| (*account, order.position(path)));
     // Rows of a group that belong to another project are labelled with it, so name those projects too.
-    let mut paths: Vec<PathBuf> = projects.iter().map(|(path, _)| path.clone()).collect();
+    let mut paths = shown;
     for (_, items) in &projects {
         for entry in items.iter().flat_map(Item::entries) {
             let own = project_of_entry(entry);
@@ -1004,26 +1033,8 @@ pub fn active<'a>(input: &'a ActiveInput<'a>, arrivals: &mut Arrivals, order: &m
     }
     let labels = labels(&paths, input.home, input.gantry_projects);
 
-    let account = |path: &Path, items: &[Item<'_>]| {
-        let mut entries = items.iter().flat_map(Item::entries);
-        let session = entries.clone().find_map(|entry| match &entry.kind {
-            EntryKind::Session { session, .. } => Some(*session),
-            _ => None,
-        });
-        match (session, entries.next()) {
-            (Some(session), _) => (input.account_of)(session.claude_dir.as_deref(), &session.cwd),
-            (None, Some(entry)) => (input.account_of)(None, entry.cwd),
-            (None, None) => (input.account_of)(None, path),
-        }
-    };
-    let sections = input.accounts.len() >= 2;
-    let mut projects: Vec<(usize, PathBuf, Vec<Item<'_>>)> = projects
-        .into_iter()
-        .map(|(path, items)| (if sections { account(&path, &items) } else { 0 }, path, items))
-        .collect();
-    projects.sort_by_key(|(account, ..)| *account);
     let mut blocks: Vec<(usize, Option<Tone>, bool, Vec<Row>)> = Vec::new();
-    for (account, path, items) in projects {
+    for ((account, path), items) in projects {
         let mut rows = Vec::new();
         let mut rendered: Vec<Row> = Vec::new();
         for item in &items {
@@ -1127,8 +1138,8 @@ fn member_project<'a>(input: &'a ActiveInput<'a>, pane: &'a PaneEntry, session: 
 /// A split tab and its kept entries, to be listed together.
 struct Group<'a> {
     tab: &'a TabEntry,
-    /// The project it is listed under.
-    project: PathBuf,
+    /// The account and project it is listed under.
+    project: (usize, PathBuf),
     /// Where it sorts: the oldest arrival among its leaves.
     place: u64,
     /// The title of its first pane, which names the tab when the user gave it no name.
@@ -1186,7 +1197,7 @@ fn entry_row(entry: &Entry<'_>, input: &ActiveInput<'_>) -> Row {
                 (true, true) => (Tone::Closed, "Exited · tab open"),
                 (true, false) => (Tone::Idle, "Idle"),
                 (false, true) => (Tone::Closed, "Exited"),
-                (false, false) => (Tone::Idle, "Terminal"),
+                (false, false) => (Tone::Idle, pane.agent.as_deref().unwrap_or("Terminal")),
             };
             Row::new(RowKind::Pane { entry: (*pane).clone(), tone, note: note.into() })
         }
@@ -1438,6 +1449,8 @@ mod tests {
             container: None,
             color: None,
             project: None,
+            claude_dir: None,
+            agent: None,
         }
     }
 
@@ -1486,9 +1499,10 @@ mod tests {
                 saved_order: &self.saved,
                 now_ms: NOW,
                 accounts: &self.accounts,
-                account_of: &|dir, cwd| match dir {
-                    Some(dir) => usize::from(dir == Path::new("/home/me/.claude-personal")),
-                    None => usize::from(cwd.starts_with("/home/me/personal")),
+                account_of: &|agent, dir, cwd| match (agent, dir) {
+                    (Some(agent), _) => usize::from(agent == "Codex (personal)"),
+                    (_, Some(dir)) => usize::from(dir == Path::new("/home/me/.claude-personal")),
+                    _ => usize::from(cwd.starts_with("/home/me/personal")),
                 },
             };
             active(&input, &mut self.arrivals, &mut self.order)
@@ -1538,6 +1552,28 @@ mod tests {
         );
         fixture.toggled.insert(account_key("Personal"));
         assert_eq!(fixture.outline(), vec!["▼ Work", "▾ app", "  w (Idle · 1m)", "▶ Personal"]);
+    }
+
+    #[test]
+    fn a_project_used_by_both_accounts_is_listed_under_each_with_its_own_rows() {
+        let codex = |leaf, agent: &str| PaneEntry { agent: Some(agent.into()), ..shell_pane(leaf, "/r/app") };
+        let mut fixture = Fixture::of(
+            vec![managed("w", "/r/app", NOW - 90_000)],
+            vec![codex(2, "Codex"), codex(3, "Codex (personal)")],
+        );
+        fixture.accounts = vec!["Work".into(), "Personal".into()];
+        assert_eq!(
+            fixture.outline(),
+            vec![
+                "▼ Work",
+                "▾ app",
+                "  leaf 2 (Codex)",
+                "  w (Idle · 1m)",
+                "▼ Personal",
+                "▾ app",
+                "  leaf 3 (Codex (personal))"
+            ]
+        );
     }
 
     #[test]

@@ -7,7 +7,7 @@ use super::{
 use app_core::attention::AlertKind;
 use app_core::dialogs;
 use app_core::gantry_project::Assign;
-use app_core::settings::{ShellSettings, expand_home};
+use app_core::settings::{AGENT_ENV, ShellSettings, expand_home};
 use app_core::sidebar_compact;
 use app_core::text_field::TextField;
 use gpui::{
@@ -49,7 +49,7 @@ impl WorkspaceView {
         let launch = PaneLaunch {
             program: agent.command.clone(),
             args: agent.args.clone(),
-            env: env.collect(),
+            env: env.chain([(AGENT_ENV.to_string(), agent.name.clone())]).collect(),
             ..PaneLaunch::shell(dir, &ShellSettings::default())
         };
         self.open_launch(launch, None, None, HostId::local(), None, window, cx);

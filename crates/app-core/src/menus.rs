@@ -415,24 +415,33 @@ pub enum SessionKind {
     Agent(String),
 }
 
-/// The "New session ▾" menu: Claude with each account (the default first marked), then the other agents. Empty when
-/// there is nothing to choose.
-pub fn new_session_menu(settings: &Settings) -> Vec<MenuItem> {
+/// The "New session ▾" menu: Claude with each account (the default marked), then the other agents. Empty when there
+/// is nothing to choose. For one `account` (its sidebar heading's "+"): Claude with it and the agents listed in it or
+/// in none.
+pub fn new_session_menu(settings: &Settings, account: Option<&str>) -> Vec<MenuItem> {
     let context = MenuContext::for_folder(settings, Path::new(""));
+    let mine = |name: &str| account.is_none_or(|account| account == name);
     let mut items: Vec<MenuItem> = context
         .dirs
         .iter()
+        .filter(|(name, ..)| mine(name))
         .map(|(name, default, _)| {
             let label = if *default { format!("Claude · {name} (default)") } else { format!("Claude · {name}") };
             entry(&label, MenuAction::NewSessionAs(SessionKind::Claude(name.clone())))
         })
         .collect();
-    if !context.agents.is_empty() {
+    let agents: Vec<&str> = settings
+        .agents
+        .iter()
+        .filter(|agent| agent.account.as_deref().is_none_or(mine))
+        .map(|agent| agent.name.as_str())
+        .collect();
+    if !agents.is_empty() {
         items.push(MenuItem::Separator);
-        let agent = |name: &String| entry(name, MenuAction::NewSessionAs(SessionKind::Agent(name.clone())));
-        items.extend(context.agents.iter().map(agent));
+        let agent = |name: &&str| entry(name, MenuAction::NewSessionAs(SessionKind::Agent(name.to_string())));
+        items.extend(agents.iter().map(agent));
     }
-    if items.len() < 2 { Vec::new() } else { items }
+    if items.len() < 2 && account.is_none() { Vec::new() } else { items }
 }
 
 /// "New Claude here with ▸" and the config dirs, when there are two or more.
@@ -769,6 +778,8 @@ mod tests {
             container: None,
             color: None,
             project: None,
+            claude_dir: None,
+            agent: None,
         };
         Row::new(RowKind::Pane { entry, tone: if ended { Tone::Closed } else { Tone::Idle }, note: String::new() })
     }
@@ -1053,12 +1064,20 @@ mod tests {
             color: None,
         };
         let mut settings = Settings { claude_dirs: vec![dir("Work", "/w")], ..Settings::default() };
-        assert!(new_session_menu(&settings).is_empty(), "nothing to choose");
+        assert!(new_session_menu(&settings, None).is_empty(), "nothing to choose");
         settings.claude_dirs.push(dir("Personal", "/p"));
-        let codex = crate::settings::Agent { name: "Codex".into(), command: "codex".into(), args: vec![], env: vec![] };
+        let codex = crate::settings::Agent {
+            name: "Codex".into(),
+            command: "codex".into(),
+            args: vec![],
+            env: vec![],
+            account: Some("Personal".into()),
+        };
         settings.agents.push(codex);
-        let items = new_session_menu(&settings);
+        let items = new_session_menu(&settings, None);
         assert_eq!(labels(&items), ["Claude · Work (default)", "Claude · Personal", "│", "Codex"]);
+        assert_eq!(labels(&new_session_menu(&settings, Some("Work"))), ["Claude · Work (default)"]);
+        assert_eq!(labels(&new_session_menu(&settings, Some("Personal"))), ["Claude · Personal", "│", "Codex"]);
         assert!(
             matches!(&items[3], MenuItem::Entry(e) if e.action == MenuAction::NewSessionAs(SessionKind::Agent("Codex".into())))
         );

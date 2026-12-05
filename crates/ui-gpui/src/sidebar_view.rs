@@ -367,7 +367,7 @@ impl SidebarView {
 
     /// "▾" beside "New session": start it with another account or agent. `None` with nothing to choose.
     fn new_with_button(&self, scale: f32, theme: &Theme, cx: &mut Context<Self>) -> Option<Stateful<gpui::Div>> {
-        if menus::new_session_menu(cx.global::<SettingsStore>().settings()).is_empty() {
+        if menus::new_session_menu(cx.global::<SettingsStore>().settings(), None).is_empty() {
             return None;
         }
         Some(
@@ -382,7 +382,7 @@ impl SidebarView {
                     folder: None,
                 }))
                 .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-                    let items = menus::new_session_menu(cx.global::<SettingsStore>().settings());
+                    let items = menus::new_session_menu(cx.global::<SettingsStore>().settings(), None);
                     let focus = cx.focus_handle();
                     focus.focus(window, cx);
                     this.menu = Some(OpenMenu::new(items, event.position(), focus));
@@ -884,7 +884,7 @@ impl SidebarView {
     }
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {
-        let (accounts, dir_paths, folders, default) = {
+        let (accounts, dir_paths, folders, default, agents) = {
             let settings = cx.global::<SettingsStore>().settings();
             let home = std::env::home_dir();
             let dirs = ClaudeDirs::from_settings(settings, None, home.as_deref());
@@ -900,10 +900,21 @@ impl SidebarView {
                 0 | 1 => Vec::new(),
                 _ => dirs.dirs.iter().map(|dir| dir.name.clone()).collect(),
             };
-            (accounts, dirs.dirs.into_iter().map(|dir| dir.path).collect::<Vec<_>>(), folders, dirs.default)
+            // Each agent's account, by index.
+            let agents: Vec<(String, usize)> = settings
+                .agents
+                .iter()
+                .filter_map(|agent| {
+                    let account = agent.account.as_ref()?;
+                    Some((agent.name.clone(), dirs.dirs.iter().position(|dir| dir.name == *account)?))
+                })
+                .collect();
+            (accounts, dirs.dirs.into_iter().map(|dir| dir.path).collect::<Vec<_>>(), folders, dirs.default, agents)
         };
-        let account_of = |dir: Option<&Path>, cwd: &Path| {
-            dir.and_then(|dir| dir_paths.iter().position(|path| path == dir))
+        let account_of = |agent: Option<&str>, dir: Option<&Path>, cwd: &Path| {
+            let agent = agent.and_then(|agent| agents.iter().find(|(name, _)| name == agent)).map(|(_, index)| *index);
+            agent
+                .or_else(|| dir.and_then(|dir| dir_paths.iter().position(|path| path == dir)))
                 .or_else(|| {
                     let deepest = folders.iter().filter(|(folder, _)| cwd.starts_with(folder));
                     deepest.max_by_key(|(folder, _)| folder.components().count()).map(|(_, index)| *index)
@@ -1836,6 +1847,31 @@ impl SidebarView {
                             .child(name.to_uppercase()),
                     )
                     .children(dot.map(|dot| div().flex_none().size(theme.ui(6.)).rounded_full().bg(rgb(dot))))
+                    // "+": a new session in this account.
+                    .child({
+                        let account = name.clone();
+                        div()
+                            .id(("account-new", index))
+                            .flex_none()
+                            .px(theme.ui(4.))
+                            .rounded(px(4.))
+                            .text_color(rgb(theme.tokens.muted))
+                            .opacity(faded)
+                            .hover(|style| style.text_color(rgb(theme.tokens.text)).bg(rgb(theme.tokens.raised)))
+                            .child("+")
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                                    cx.stop_propagation();
+                                    let settings = cx.global::<SettingsStore>().settings();
+                                    let items = menus::new_session_menu(settings, Some(&account));
+                                    let focus = cx.focus_handle();
+                                    focus.focus(window, cx);
+                                    this.menu = Some(OpenMenu::new(items, event.position, focus));
+                                    cx.notify();
+                                }),
+                            )
+                    })
                     .child(
                         svg()
                             .path(if *expanded { CHEVRON_DOWN_ICON } else { CHEVRON_RIGHT_ICON })

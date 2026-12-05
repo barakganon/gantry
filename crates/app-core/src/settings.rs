@@ -258,7 +258,12 @@ pub struct Agent {
     pub args: Vec<String>,
     /// Extra environment variables, e.g. its own config dir for a separate account (`~` expanded at launch).
     pub env: Vec<(String, String)>,
+    /// The account (Claude config dir name) whose sidebar section it is listed in; `None` = by its folder.
+    pub account: Option<String>,
 }
+
+/// Set in an agent's pane to the agent's name, so the pane is known as that agent after a restart.
+pub const AGENT_ENV: &str = "GANTRY_AGENT";
 
 /// The shell new shell panes run.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -759,12 +764,13 @@ impl Reader {
             let args = self.strings(map, &prefix, "args");
             let env = self.object(map, &prefix, "env");
             let env = env.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect();
+            let account = map.get("account").and_then(Value::as_str).map(String::from);
             if name.is_empty() || command.is_empty() {
                 self.problem(&key, "needs a name and a command; dropped".into());
             } else if agents.iter().any(|agent| agent.name == name) {
                 self.problem(&key, format!("the name \"{name}\" is used twice; dropped"));
             } else {
-                agents.push(Agent { name, command, args, env });
+                agents.push(Agent { name, command, args, env, account });
             }
         }
         agents
@@ -1836,7 +1842,7 @@ mod tests {
         );
         assert_eq!(loaded.problems.len(), 2, "a duplicate and one without a command");
         let env = vec![("CODEX_HOME".to_string(), "~/.codex-work".to_string())];
-        let codex = Agent { name: "Codex".into(), command: "codex".into(), args: vec![], env };
+        let codex = Agent { name: "Codex".into(), command: "codex".into(), args: vec![], env, account: None };
         assert_eq!(loaded.settings.unwrap().agents, vec![codex]);
     }
 
