@@ -603,7 +603,8 @@ pub fn row_menu(row: &Row, alone: &dyn Fn(NodeId) -> bool, context: &MenuContext
             items.push(MenuItem::Separator);
             items.push(close_item(pane.leaf, alone));
         }
-        RowKind::Project { .. }
+        RowKind::Account { .. }
+        | RowKind::Project { .. }
         | RowKind::Tab { .. }
         | RowKind::Empty
         | RowKind::Detail { .. }

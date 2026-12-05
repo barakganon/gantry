@@ -221,6 +221,15 @@ pub struct ActiveInput<'a> {
     pub saved_order: &'a SidebarOrder,
     /// Current time, ms since the Unix epoch.
     pub now_ms: u64,
+    /// Claude accounts (config dir names); with two or more, projects are listed under their account's heading.
+    pub accounts: &'a [String],
+    /// The index in `accounts` of a session's config dir (`None` for a shell), else of its directory.
+    pub account_of: &'a dyn Fn(Option<&Path>, &Path) -> usize,
+}
+
+/// The collapse key of an account's heading.
+pub fn account_key(name: &str) -> PathBuf {
+    PathBuf::from(format!("\0account/{name}"))
 }
 
 /// Project roots of directories, cached (finding one stats parent directories).
@@ -542,6 +551,17 @@ pub fn tab_group_edges(rows: &[Row], index: usize) -> Option<GroupEdges> {
 /// What a row shows.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RowKind {
+    /// A Claude account's heading, over its projects.
+    Account {
+        /// The account's name.
+        name: String,
+        /// Its projects are shown.
+        expanded: bool,
+        /// The most urgent tone among its projects.
+        urgent: Option<Tone>,
+        /// A session in it is working.
+        working: bool,
+    },
     /// A project heading.
     Project {
         /// Project directory.
@@ -611,6 +631,8 @@ pub enum RowKind {
 /// Identifies a row across rebuilds (for keeping the selection).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum RowKey {
+    /// Account heading.
+    Account(String),
     /// Project heading.
     Project(PathBuf),
     /// Session.
@@ -669,6 +691,7 @@ impl Row {
     /// Identity of this row.
     pub fn key(&self) -> RowKey {
         match &self.kind {
+            RowKind::Account { name, .. } => RowKey::Account(name.clone()),
             RowKind::Project { path, .. } => RowKey::Project(path.clone()),
             RowKind::Session { session, .. } => RowKey::Session(session.id.clone()),
             RowKind::Pane { entry, .. } => RowKey::Leaf(entry.leaf),
@@ -687,6 +710,7 @@ impl Row {
     /// What activating this row does.
     pub fn activation(&self) -> Activation {
         match &self.kind {
+            RowKind::Account { name, .. } => Activation::ToggleProject(account_key(name)),
             RowKind::Project { path, .. } => Activation::ToggleProject(path.clone()),
             RowKind::Pane { entry, .. } => Activation::FocusLeaf(entry.leaf),
             RowKind::Tab { focused, .. } => Activation::FocusLeaf(*focused),
@@ -980,8 +1004,27 @@ pub fn active<'a>(input: &'a ActiveInput<'a>, arrivals: &mut Arrivals, order: &m
     }
     let labels = labels(&paths, input.home, input.gantry_projects);
 
-    let mut rows = Vec::new();
-    for (path, items) in projects {
+    let account = |path: &Path, items: &[Item<'_>]| {
+        let mut entries = items.iter().flat_map(Item::entries);
+        let session = entries.clone().find_map(|entry| match &entry.kind {
+            EntryKind::Session { session, .. } => Some(*session),
+            _ => None,
+        });
+        match (session, entries.next()) {
+            (Some(session), _) => (input.account_of)(session.claude_dir.as_deref(), &session.cwd),
+            (None, Some(entry)) => (input.account_of)(None, entry.cwd),
+            (None, None) => (input.account_of)(None, path),
+        }
+    };
+    let sections = input.accounts.len() >= 2;
+    let mut projects: Vec<(usize, PathBuf, Vec<Item<'_>>)> = projects
+        .into_iter()
+        .map(|(path, items)| (if sections { account(&path, &items) } else { 0 }, path, items))
+        .collect();
+    projects.sort_by_key(|(account, ..)| *account);
+    let mut blocks: Vec<(usize, Option<Tone>, bool, Vec<Row>)> = Vec::new();
+    for (account, path, items) in projects {
+        let mut rows = Vec::new();
         let mut rendered: Vec<Row> = Vec::new();
         for item in &items {
             match item {
@@ -1048,6 +1091,24 @@ pub fn active<'a>(input: &'a ActiveInput<'a>, arrivals: &mut Arrivals, order: &m
                     push_details(&mut rows, &session);
                 }
             }
+        }
+        blocks.push((account, urgent, working, rows));
+    }
+    if !sections {
+        return blocks.into_iter().flat_map(|(.., rows)| rows).collect();
+    }
+    let mut rows = Vec::new();
+    for (index, name) in input.accounts.iter().enumerate() {
+        let mine: Vec<_> = blocks.iter_mut().filter(|(account, ..)| *account == index).collect();
+        if mine.is_empty() {
+            continue;
+        }
+        let expanded = filtering || !input.toggled.contains(&account_key(name));
+        let urgent = most_urgent(mine.iter().filter_map(|(_, urgent, ..)| *urgent));
+        let working = mine.iter().any(|(_, _, working, _)| *working);
+        rows.push(Row::new(RowKind::Account { name: name.clone(), expanded, urgent, working }));
+        if expanded {
+            mine.into_iter().for_each(|(.., block)| rows.append(block));
         }
     }
     rows
@@ -1399,6 +1460,7 @@ mod tests {
         saved: crate::sidebar_order::SidebarOrder,
         session_projects: BTreeMap<String, String>,
         gantry_projects: Vec<String>,
+        accounts: Vec<String>,
     }
 
     impl Fixture {
@@ -1423,6 +1485,11 @@ mod tests {
                 gantry_projects: &self.gantry_projects,
                 saved_order: &self.saved,
                 now_ms: NOW,
+                accounts: &self.accounts,
+                account_of: &|dir, cwd| match dir {
+                    Some(dir) => usize::from(dir == Path::new("/home/me/.claude-personal")),
+                    None => usize::from(cwd.starts_with("/home/me/personal")),
+                },
             };
             active(&input, &mut self.arrivals, &mut self.order)
         }
@@ -1431,6 +1498,7 @@ mod tests {
             self.rows()
                 .iter()
                 .map(|row| match &row.kind {
+                    RowKind::Account { name, expanded, .. } => format!("{} {name}", if *expanded { "▼" } else { "▶" }),
                     RowKind::Project { label, expanded, .. } => {
                         format!("{} {label}", if *expanded { "▾" } else { "▸" })
                     }
@@ -1443,6 +1511,33 @@ mod tests {
                 })
                 .collect()
         }
+    }
+
+    #[test]
+    fn with_two_accounts_projects_are_listed_under_their_accounts_heading() {
+        let mut personal = managed("p", "/r/web", NOW - 60_000);
+        personal.claude_dir = Some("/home/me/.claude-personal".into());
+        let mut fixture = Fixture::of(
+            vec![managed("w", "/r/app", NOW - 90_000), personal],
+            vec![shell_pane(3, "/home/me/personal/kupi")],
+        );
+        assert_eq!(fixture.outline()[0], "▾ kupi", "one account: no headings");
+        fixture.accounts = vec!["Work".into(), "Personal".into()];
+        assert_eq!(
+            fixture.outline(),
+            vec![
+                "▼ Work",
+                "▾ app",
+                "  w (Idle · 1m)",
+                "▼ Personal",
+                "▾ kupi",
+                "  leaf 3 (Terminal)",
+                "▾ web",
+                "  p (Idle · 1m)",
+            ]
+        );
+        fixture.toggled.insert(account_key("Personal"));
+        assert_eq!(fixture.outline(), vec!["▼ Work", "▾ app", "  w (Idle · 1m)", "▶ Personal"]);
     }
 
     #[test]

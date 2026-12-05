@@ -18,7 +18,9 @@ use app_core::session_tree::{
 };
 use app_core::sessions::SessionStore;
 use app_core::sidebar_compact::tile_letter;
+use app_core::settings::expand_home;
 use app_core::sidebar_order::SidebarOrder;
+use app_core::workspace::ClaudeDirs;
 use app_core::split_tree::NodeId;
 use app_core::text_field::TextField;
 use app_core::theme_colors::ToneColors;
@@ -872,6 +874,32 @@ impl SidebarView {
     }
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {
+        let (accounts, dir_paths, folders, default) = {
+            let settings = cx.global::<SettingsStore>().settings();
+            let home = std::env::home_dir();
+            let dirs = ClaudeDirs::from_settings(settings, None, home.as_deref());
+            let folders: Vec<(PathBuf, usize)> = settings
+                .folder_claude_dirs
+                .iter()
+                .filter_map(|(folder, name)| {
+                    let index = dirs.dirs.iter().position(|dir| dir.name == *name)?;
+                    Some((expand_home(folder, home.as_deref()), index))
+                })
+                .collect();
+            let accounts: Vec<String> = match settings.claude_dirs.len() {
+                0 | 1 => Vec::new(),
+                _ => dirs.dirs.iter().map(|dir| dir.name.clone()).collect(),
+            };
+            (accounts, dirs.dirs.into_iter().map(|dir| dir.path).collect::<Vec<_>>(), folders, dirs.default)
+        };
+        let account_of = |dir: Option<&Path>, cwd: &Path| {
+            dir.and_then(|dir| dir_paths.iter().position(|path| path == dir))
+                .or_else(|| {
+                    let deepest = folders.iter().filter(|(folder, _)| cwd.starts_with(folder));
+                    deepest.max_by_key(|(folder, _)| folder.components().count()).map(|(_, index)| *index)
+                })
+                .unwrap_or(default)
+        };
         let (all_rows, rows) = {
             let sessions: Vec<&SessionInfo> = self.sessions.all().collect();
             let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
@@ -897,6 +925,8 @@ impl SidebarView {
                     gantry_projects: &self.gantry_projects,
                     saved_order: &self.saved_order,
                     now_ms,
+                    accounts: &accounts,
+                    account_of: &account_of,
                 };
                 session_tree::active(&input, arrivals, order)
             };
@@ -1779,6 +1809,32 @@ impl SidebarView {
                 .map(|label| div().flex_none().text_xs().text_color(rgb(theme.tokens.muted)).child(label))
         };
         match &row.kind {
+            RowKind::Account { name, expanded, urgent, working } => {
+                let dot = urgent.map(|tone| theme.tone(tone).dot).or(working.then(|| theme.tone(Tone::Working).dot));
+                base.pl(theme.ui(lerp(HEADING_INSET, TILE_EDGE, amount)) + px(PILL_INSET))
+                    .pr(theme.ui(10.))
+                    .gap(theme.ui(6.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(theme.tokens.muted))
+                            .opacity(faded)
+                            .child(name.to_uppercase()),
+                    )
+                    .children(dot.map(|dot| div().flex_none().size(theme.ui(6.)).rounded_full().bg(rgb(dot))))
+                    .child(
+                        svg()
+                            .path(if *expanded { CHEVRON_DOWN_ICON } else { CHEVRON_RIGHT_ICON })
+                            .flex_none()
+                            .size(theme.ui(14.))
+                            .opacity(faded)
+                            .text_color(rgb(theme.tokens.muted)),
+                    )
+            }
             RowKind::Project { path, label, expanded, urgent, working } => {
                 let dot = urgent.map_or(theme.tokens.muted, |tone| {
                     let colors = theme.tone(tone);
