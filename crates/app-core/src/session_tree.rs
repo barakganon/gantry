@@ -548,7 +548,8 @@ pub fn hover_at(projects: &[ProjectItems], project: usize, row: usize, fraction:
 
 /// The group edges of `rows[index]`.
 pub fn group_edges(rows: &[Row], index: usize) -> GroupEdges {
-    let heading = |row: &Row| matches!(row.kind, RowKind::Project { .. });
+    // An account's section heading stands between groups, outside them.
+    let heading = |row: &Row| matches!(row.kind, RowKind::Project { .. } | RowKind::Account { within: None, .. });
     GroupEdges { first: heading(&rows[index]), last: rows.get(index + 1).is_none_or(heading) }
 }
 

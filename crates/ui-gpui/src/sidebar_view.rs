@@ -1530,17 +1530,24 @@ impl SidebarView {
         };
         // The project group's border and tint fade out with the compact column.
         let group_alpha = |color: u32, opacity: f32| rgba(with_opacity(color, opacity * faded));
+        let section = matches!(self.rows[index].kind, RowKind::Account { within: None, .. });
         let group = div()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
-            .border_l_1()
-            .border_r_1()
-            .border_color(group_alpha(theme.tokens.line, 1.0))
-            .bg(rgba((theme.tokens.text << 8) | ((group_tint(theme.tokens.text) & 0xff) as f32 * faded).round() as u32))
-            .when(edges.first, |group| group.border_t_1().rounded_t(px(RADIUS)))
-            .when(edges.last, |group| group.border_b_1().rounded_b(px(RADIUS)))
+            .when(!section, |group| {
+                group
+                    .border_l_1()
+                    .border_r_1()
+                    .border_color(group_alpha(theme.tokens.line, 1.0))
+                    .bg(rgba(
+                        (theme.tokens.text << 8)
+                            | ((group_tint(theme.tokens.text) & 0xff) as f32 * faded).round() as u32,
+                    ))
+                    .when(edges.first, |group| group.border_t_1().rounded_t(px(RADIUS)))
+                    .when(edges.last, |group| group.border_b_1().rounded_b(px(RADIUS)))
+            })
             .child(content);
         div()
             .group(group_name.clone())
@@ -1866,15 +1873,21 @@ impl SidebarView {
                     .gap(theme.ui(6.))
                     .child(
                         div()
-                            .flex_1()
+                            .when(within.is_some(), |label| label.flex_1())
                             .min_w_0()
                             .truncate()
                             .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(theme.tokens.muted))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(if within.is_some() { theme.tokens.muted } else { theme.tokens.text }))
                             .opacity(faded)
                             .child(name.to_uppercase()),
                     )
+                    // A section heading: its name, then a rule across.
+                    .when(within.is_none(), |row| {
+                        row.child(
+                            div().flex_1().min_w(theme.ui(8.)).h(px(1.)).bg(rgb(theme.tokens.line)).opacity(faded),
+                        )
+                    })
                     .children(dot.map(|dot| div().flex_none().size(theme.ui(6.)).rounded_full().bg(rgb(dot))))
                     // "+": a new session in this account.
                     .child({
