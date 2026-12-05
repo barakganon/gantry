@@ -41,8 +41,8 @@ use crate::hover_card::{self, HostsCard, HoverCard, Lead, lead, line_width};
 use crate::pane_drag::DraggedPane;
 use crate::settings_store::{SettingsStore, dir_badge_for, shortcut_label};
 use crate::theme::{
-    RADIUS, Theme, UI_FONT, container_icon, dir_badge, group_tint, pane_marker, pill_sweep, pin_icon, side_line,
-    ssh_icon, sweeping, theme, working_sweep,
+    RADIUS, Theme, UI_FONT, container_icon, group_tint, pane_marker, pill_sweep, pin_icon, side_line, ssh_icon,
+    sweeping, theme, working_sweep,
 };
 
 /// The width of the pill that shows a project's state, three dots wide.
@@ -1994,13 +1994,8 @@ impl SidebarView {
             }
             RowKind::Session { session, tone, note, leaf, .. } => {
                 let colors = theme.tone(*tone);
-                let badge = dir_badge_for(
-                    cx.global::<SettingsStore>().settings(),
-                    session.claude_dir.as_deref(),
-                    &session.host,
-                )
-                .map(|badge| dir_badge(&badge, &theme));
-                let close = self.close_slot(index, badge, &theme, cx).filter(|_| close_slot_shown(amount));
+                // The account shows as the section heading, not on the row.
+                let close = self.close_slot(index, None, &theme, cx).filter(|_| close_slot_shown(amount));
                 let name = leaf
                     .and_then(|leaf| self.panes.iter().find(|pane| pane.leaf == leaf))
                     .and_then(|pane| pane.name.clone())
