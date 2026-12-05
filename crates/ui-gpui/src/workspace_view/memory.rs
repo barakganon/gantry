@@ -85,7 +85,7 @@ impl WorkspaceView {
                 .or_else(|| self.slots.get(&leaf).map(|slot| slot.view.read(cx).title()))
                 .unwrap_or_default();
             let notice = Notice { leaf, summary, body: format!("{title}\n{body}") };
-            let channels = Channels { badge: false, notification: true, sound: None };
+            let channels = Channels { badge: false, popup: false, notification: true, sound: None };
             alerts::deliver(notice, channels, alerts.volume, self.clicked.clone());
         }
     }
