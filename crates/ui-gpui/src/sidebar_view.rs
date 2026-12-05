@@ -17,13 +17,13 @@ use app_core::session_tree::{
     placed_order, project_items, reorder, session_title, shown_order, zone_folder,
 };
 use app_core::sessions::SessionStore;
-use app_core::sidebar_compact::tile_letter;
 use app_core::settings::expand_home;
+use app_core::sidebar_compact::tile_letter;
 use app_core::sidebar_order::SidebarOrder;
-use app_core::workspace::ClaudeDirs;
 use app_core::split_tree::NodeId;
 use app_core::text_field::TextField;
 use app_core::theme_colors::ToneColors;
+use app_core::workspace::ClaudeDirs;
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, DragMoveEvent, EventEmitter, FocusHandle, Focusable, FontWeight,
     IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render, ScrollStrategy, Stateful, Task,
@@ -352,23 +352,7 @@ impl SidebarView {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Stateful<gpui::Div> {
-        div()
-            .id(id)
-            .flex_none()
-            .w(theme.ui(36. * scale))
-            .h(theme.ui(36.))
-            .overflow_hidden()
-            .opacity(scale)
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(RADIUS))
-            .border_1()
-            .border_color(rgb(theme.tokens.line))
-            .text_color(rgb(theme.tokens.muted))
-            .text_xs()
-            .cursor_pointer()
-            .hover(|style| style.text_color(rgb(theme.tokens.text)).bg(rgb(theme.tokens.raised)))
+        side_button(id, 36., scale, theme)
             .child(">_")
             .tooltip(hover_card::tooltip(HoverCard {
                 title: "New terminal".into(),
@@ -379,6 +363,32 @@ impl SidebarView {
                 folder: None,
             }))
             .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(SidebarEvent::New { claude: false })))
+    }
+
+    /// "▾" beside "New session": start it with another account or agent. `None` with nothing to choose.
+    fn new_with_button(&self, scale: f32, theme: &Theme, cx: &mut Context<Self>) -> Option<Stateful<gpui::Div>> {
+        if menus::new_session_menu(cx.global::<SettingsStore>().settings()).is_empty() {
+            return None;
+        }
+        Some(
+            side_button("new-with", 28., scale, theme)
+                .child(svg().path(CHEVRON_DOWN_ICON).size(theme.ui(14.)).text_color(rgb(theme.tokens.muted)))
+                .tooltip(hover_card::tooltip(HoverCard {
+                    title: "New session with another account or agent".into(),
+                    status: None,
+                    dir: None,
+                    container: false,
+                    host: None,
+                    folder: None,
+                }))
+                .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                    let items = menus::new_session_menu(cx.global::<SettingsStore>().settings());
+                    let focus = cx.focus_handle();
+                    focus.focus(window, cx);
+                    this.menu = Some(OpenMenu::new(items, event.position(), focus));
+                    cx.notify();
+                })),
+        )
     }
 
     /// The project a pane belongs to: the Gantry project `gantry` when given, else its directory's (its git
@@ -2846,13 +2856,13 @@ impl Render for SidebarView {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .cursor_pointer()
                                     .hover(|style| style.opacity(0.9))
-                                    .child(div().opacity(1. - amount).child("New Claude session"))
+                                    .child(div().opacity(1. - amount).child("New session"))
                                     .when(amount > 0.0, |button| {
                                         button.child(tile_glyph("+".into_any_element(), amount, &theme))
                                     })
                                     .when(amount >= 1.0, |button| {
                                         button.tooltip(hover_card::tooltip(HoverCard {
-                                            title: "New Claude session".into(),
+                                            title: "New session".into(),
                                             status: Some(shortcut_label(
                                                 cx.global::<SettingsStore>().settings(),
                                                 "openLauncher",
@@ -2867,7 +2877,8 @@ impl Render for SidebarView {
                                         cx.emit(SidebarEvent::New { claude: true })
                                     })),
                             )
-                            // Beside "New Claude session" when expanded; the compact column puts it below instead.
+                            .children(self.new_with_button(1. - amount, &theme, cx))
+                            // Beside "New session" when expanded; the compact column puts it below instead.
                             .child(self.new_terminal_button("new-shell", 1. - amount, &theme, cx)),
                     )
                     .when(amount > 0.0, |column| {
@@ -2987,6 +2998,27 @@ fn tile_glyph(content: AnyElement, amount: f32, theme: &Theme) -> gpui::Div {
 /// is kept for when it expands again.
 fn applied_filter(text: &str, amount: f32) -> &str {
     if amount > 0.5 { "" } else { text }
+}
+
+/// A square outlined button under the list, `width` wide at full `scale`.
+fn side_button(id: &'static str, width: f32, scale: f32, theme: &Theme) -> Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .w(theme.ui(width * scale))
+        .h(theme.ui(36.))
+        .overflow_hidden()
+        .opacity(scale)
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(RADIUS))
+        .border_1()
+        .border_color(rgb(theme.tokens.line))
+        .text_color(rgb(theme.tokens.muted))
+        .text_xs()
+        .cursor_pointer()
+        .hover(|style| style.text_color(rgb(theme.tokens.text)).bg(rgb(theme.tokens.raised)))
 }
 
 #[cfg(test)]

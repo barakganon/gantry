@@ -10,7 +10,7 @@ use app_core::dialogs::{Counts, DialogSpec};
 use app_core::host_state::HostState;
 use app_core::launcher::{self, OpenFolder, OpenPane, RecentFolder};
 use app_core::launcher_flow::LauncherHost;
-use app_core::menus::ColorTarget;
+use app_core::menus::{ColorTarget, SessionKind};
 use app_core::recents;
 use app_core::release::CheckStatus;
 use app_core::search_merge::{self};
@@ -220,6 +220,7 @@ impl WorkspaceView {
 
     /// Open the launcher; `claude_first`: Enter starts Claude and Alt+Enter a terminal, false swaps them.
     pub(super) fn show_launcher(&mut self, claude_first: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.launch_as = None;
         if self.setup.is_some() || self.ssh_wizard.is_some() {
             return;
         }
@@ -603,8 +604,19 @@ impl WorkspaceView {
             _ => {}
         }
         self.launcher = None;
+        let launch_as = self
+            .launch_as
+            .take()
+            .filter(|_| matches!(&event, LauncherEvent::Open { claude: true, host, .. } if host.is_local()));
         match event {
+            LauncherEvent::Open { dir, .. } if let Some(SessionKind::Agent(agent)) = launch_as => {
+                self.open_agent(dir, &agent, window, cx)
+            }
             LauncherEvent::Open { host, dir, claude, dir_pick, project } => {
+                let dir_pick = match launch_as {
+                    Some(SessionKind::Claude(name)) => Some(name),
+                    _ => dir_pick,
+                };
                 self.open_folder(host, dir, claude, dir_pick, project, window, cx)
             }
             LauncherEvent::Browse { claude, project } => {

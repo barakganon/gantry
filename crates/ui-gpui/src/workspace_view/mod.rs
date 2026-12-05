@@ -403,6 +403,8 @@ pub struct WorkspaceView {
     _sidebar_events: Subscription,
     /// The open launcher overlay.
     launcher: Option<(Entity<LauncherView>, Subscription)>,
+    /// What the open launcher starts in the folder picked, when "New session ▾" chose it.
+    launch_as: Option<app_core::menus::SessionKind>,
     /// The open recent sessions overlay.
     recents: Option<(Entity<RecentsView>, Subscription)>,
     /// The open setup wizard overlay.
@@ -692,6 +694,7 @@ impl WorkspaceView {
             toggle_hovered: false,
             _sidebar_events: sidebar_events,
             launcher: None,
+            launch_as: None,
             recents: None,
             setup: None,
             shares: HashMap::new(),

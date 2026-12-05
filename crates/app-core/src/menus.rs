@@ -72,6 +72,8 @@ pub enum MenuAction {
         /// Name of the config dir.
         dir_name: String,
     },
+    /// Pick a folder in the launcher, then start this kind of session there.
+    NewSessionAs(SessionKind),
     /// Start another coding agent in a folder.
     NewAgent {
         /// The folder.
@@ -402,6 +404,35 @@ fn pane_color_menu(context: &MenuContext) -> Option<MenuItem> {
         checked: current.is_none(),
     }));
     Some(MenuItem::Submenu { label: "Tab color".into(), items })
+}
+
+/// What "New session ▾" starts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SessionKind {
+    /// Claude with the named config dir (account).
+    Claude(String),
+    /// The named agent from the settings.
+    Agent(String),
+}
+
+/// The "New session ▾" menu: Claude with each account (the default first marked), then the other agents. Empty when
+/// there is nothing to choose.
+pub fn new_session_menu(settings: &Settings) -> Vec<MenuItem> {
+    let context = MenuContext::for_folder(settings, Path::new(""));
+    let mut items: Vec<MenuItem> = context
+        .dirs
+        .iter()
+        .map(|(name, default, _)| {
+            let label = if *default { format!("Claude · {name} (default)") } else { format!("Claude · {name}") };
+            entry(&label, MenuAction::NewSessionAs(SessionKind::Claude(name.clone())))
+        })
+        .collect();
+    if !context.agents.is_empty() {
+        items.push(MenuItem::Separator);
+        let agent = |name: &String| entry(name, MenuAction::NewSessionAs(SessionKind::Agent(name.clone())));
+        items.extend(context.agents.iter().map(agent));
+    }
+    if items.len() < 2 { Vec::new() } else { items }
 }
 
 /// "New Claude here with ▸" and the config dirs, when there are two or more.
@@ -1009,6 +1040,27 @@ mod tests {
         assert_eq!(
             labels(&shell),
             ["Rename…", "│", "Copy folder path", "Open folder", "Open in VS Code", "│", "Close tab"]
+        );
+    }
+
+    #[test]
+    fn new_session_offers_each_account_then_each_agent() {
+        let dir = |name: &str, path: &str| crate::settings::ClaudeDir {
+            name: name.into(),
+            path: path.into(),
+            command: "claude".into(),
+            args: vec![],
+            color: None,
+        };
+        let mut settings = Settings { claude_dirs: vec![dir("Work", "/w")], ..Settings::default() };
+        assert!(new_session_menu(&settings).is_empty(), "nothing to choose");
+        settings.claude_dirs.push(dir("Personal", "/p"));
+        let codex = crate::settings::Agent { name: "Codex".into(), command: "codex".into(), args: vec![], env: vec![] };
+        settings.agents.push(codex);
+        let items = new_session_menu(&settings);
+        assert_eq!(labels(&items), ["Claude · Work (default)", "Claude · Personal", "│", "Codex"]);
+        assert!(
+            matches!(&items[3], MenuItem::Entry(e) if e.action == MenuAction::NewSessionAs(SessionKind::Agent("Codex".into())))
         );
     }
 

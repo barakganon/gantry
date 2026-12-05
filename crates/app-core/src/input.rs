@@ -324,7 +324,8 @@ pub fn list_edit(above: &[String], line: &str, key: ListKey) -> Option<ListEdit>
         ListKey::Newline if current.indent == 0 => Some(ListEdit { erase, newline: false, text: String::new() }),
         ListKey::Indent { outline } if current.empty => {
             let parent = items().find(|above| above.indent == current.indent);
-            let (marker, close) = parent.map_or((current.marker, current.close), |parent| (parent.marker, parent.close));
+            let (marker, close) =
+                parent.map_or((current.marker, current.close), |parent| (parent.marker, parent.close));
             let indent = current.indent + LEVEL;
             replace(indent, marker.child(outline, indent), close)
         }
@@ -523,5 +524,4 @@ mod tests {
         assert_eq!(list_edit(&[], "> @src/ma", ListKey::Indent { outline: false }), None, "Tab completes");
         assert_eq!(list_edit(&[], "> ", ListKey::Indent { outline: false }), None);
     }
-
 }

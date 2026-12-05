@@ -1011,7 +1011,7 @@ impl LauncherView {
 
     /// The host step: the title and one row per host.
     fn render_hosts(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
-        let title = if self.claude_first { "New Claude session" } else { "New terminal" };
+        let title = if self.claude_first { "New session" } else { "New terminal" };
         div()
             .flex()
             .flex_col()

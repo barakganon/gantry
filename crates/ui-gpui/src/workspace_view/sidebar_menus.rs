@@ -17,7 +17,7 @@ use gpui::{
 use protocol::host::HostId;
 use protocol::message::{SessionState, SessionStatus};
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use app_core::menus::{self, MenuAction, MenuContext, MenuEntry, MenuItem, Shortcut};
@@ -38,6 +38,23 @@ const SIDEBAR_MIN: f32 = 160.0;
 const SIDEBAR_MAX: f32 = 600.0;
 
 impl WorkspaceView {
+    /// Start the agent named `agent` in the settings in `dir`, in a new tab.
+    pub(super) fn open_agent(&mut self, dir: PathBuf, agent: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = cx.global::<SettingsStore>().settings();
+        let Some(agent) = settings.agents.iter().find(|known| known.name == agent) else { return };
+        let home = std::env::home_dir();
+        let env = agent.env.iter().map(|(key, value)| {
+            (key.clone(), expand_home(Path::new(value), home.as_deref()).to_string_lossy().into_owned())
+        });
+        let launch = PaneLaunch {
+            program: agent.command.clone(),
+            args: agent.args.clone(),
+            env: env.collect(),
+            ..PaneLaunch::shell(dir, &ShellSettings::default())
+        };
+        self.open_launch(launch, None, None, HostId::local(), None, window, cx);
+    }
+
     /// The tab on the sidebar's outer edge, halfway down, that collapses or expands it: drawn only while the pointer
     /// is over the sidebar or the tab, and fused to the edge so it follows it while the width animates.
     pub(super) fn render_sidebar_toggle(&self, sidebar_px: f32, cx: &mut Context<Self>) -> impl IntoElement {
@@ -197,20 +214,10 @@ impl WorkspaceView {
                 self.remember_pick(&dir, &dir_name, cx);
                 self.open_new(true, dir, None, None, HostId::local(), Some(dir_name), None);
             }
-            MenuAction::NewAgent { dir, agent } => {
-                let settings = cx.global::<SettingsStore>().settings();
-                let Some(agent) = settings.agents.iter().find(|known| known.name == agent) else { return };
-                let home = std::env::home_dir();
-                let env = agent.env.iter().map(|(key, value)| {
-                    (key.clone(), expand_home(Path::new(value), home.as_deref()).to_string_lossy().into_owned())
-                });
-                let launch = PaneLaunch {
-                    program: agent.command.clone(),
-                    args: agent.args.clone(),
-                    env: env.collect(),
-                    ..PaneLaunch::shell(dir, &ShellSettings::default())
-                };
-                self.open_launch(launch, None, None, HostId::local(), None, window, cx);
+            MenuAction::NewAgent { dir, agent } => self.open_agent(dir, &agent, window, cx),
+            MenuAction::NewSessionAs(kind) => {
+                self.show_launcher(true, window, cx);
+                self.launch_as = Some(kind);
             }
             MenuAction::NewInProject { name, claude: true } => self.new_claude_in_project(&name, window, cx),
             MenuAction::NewInProject { name, claude: false } => {
