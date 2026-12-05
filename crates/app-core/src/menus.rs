@@ -72,6 +72,13 @@ pub enum MenuAction {
         /// Name of the config dir.
         dir_name: String,
     },
+    /// Start another coding agent in a folder.
+    NewAgent {
+        /// The folder.
+        dir: PathBuf,
+        /// The agent's name in the settings.
+        agent: String,
+    },
     /// Start a new Claude session or shell in a folder.
     NewHere {
         /// The folder (on `host`).
@@ -206,6 +213,8 @@ pub struct MenuContext {
     pub project_color: Option<Option<Tint>>,
     /// The pane the menu is for and its own color: `None` = no "Tab color" menu.
     pub pane_color: Option<(NodeId, Option<Tint>)>,
+    /// Names of the other coding agents.
+    pub agents: Vec<String>,
 }
 
 impl MenuContext {
@@ -229,6 +238,7 @@ impl MenuContext {
                 .enabled
                 .then(|| settings.project_colors.folders.get(folder).copied()),
             pane_color: None,
+            agents: settings.agents.iter().map(|agent| agent.name.clone()).collect(),
         }
     }
 }
@@ -624,6 +634,10 @@ pub fn project_menu(path: &Path, container: Option<&ContainerPlace>, context: &M
     let mut items = vec![entry("New Claude here", new_here(true))];
     if container.is_none() {
         items.extend(claude_with_on(path, context, &host));
+        if host.is_local() {
+            let agent = |name: &String| MenuAction::NewAgent { dir: dir.clone(), agent: name.clone() };
+            items.extend(context.agents.iter().map(|name| entry(&format!("New {name} here"), agent(name))));
+        }
     }
     items.push(entry("New terminal here", new_here(false)));
     if let Some(current) = context.project_color {
@@ -677,7 +691,7 @@ mod tests {
             .enumerate()
             .map(|(n, name)| (name.to_string(), n == 0, remembered == Some(n)))
             .collect();
-        MenuContext { dirs, project_color: None, pane_color: None }
+        MenuContext { dirs, ..MenuContext::default() }
     }
 
     fn submenu_labels(items: &[MenuItem]) -> Vec<String> {
@@ -999,6 +1013,13 @@ mod tests {
     }
 
     #[test]
+    fn a_local_project_offers_the_other_agents() {
+        let context = MenuContext { agents: vec!["Codex".into()], ..MenuContext::default() };
+        let items = project_menu(Path::new("/r/app"), None, &context);
+        assert_eq!(labels(&items)[..3], ["New Claude here", "New Codex here", "New terminal here"]);
+    }
+
+    #[test]
     fn a_project_heading_offers_new_sessions_and_recents() {
         let items = project_menu(Path::new("/r/app"), None, &MenuContext::default());
         assert_eq!(
@@ -1084,7 +1105,7 @@ mod tests {
     #[test]
     fn the_dir_submenu_needs_two_dirs_and_a_host_folder() {
         let live = session_row(SessionState::Managed { pane: 1 }, Tone::Idle, Some(4));
-        let one = MenuContext { dirs: vec![("Default".into(), true, false)], project_color: None, pane_color: None };
+        let one = MenuContext { dirs: vec![("Default".into(), true, false)], ..MenuContext::default() };
         assert!(submenu_labels(&project_menu(Path::new("/r/app"), None, &one)).is_empty());
         let items = project_menu(Path::new("/r/app"), None, &two_dirs(None));
         assert_eq!(labels(&items)[..3], ["New Claude here", "New Claude here with ▸", "New terminal here"]);

@@ -7,6 +7,7 @@ use super::{
 use app_core::attention::AlertKind;
 use app_core::dialogs;
 use app_core::gantry_project::Assign;
+use app_core::settings::{ShellSettings, expand_home};
 use app_core::sidebar_compact;
 use app_core::text_field::TextField;
 use gpui::{
@@ -16,6 +17,7 @@ use gpui::{
 use protocol::host::HostId;
 use protocol::message::{SessionState, SessionStatus};
 
+use std::path::Path;
 use std::time::Instant;
 
 use app_core::menus::{self, MenuAction, MenuContext, MenuEntry, MenuItem, Shortcut};
@@ -194,6 +196,21 @@ impl WorkspaceView {
             MenuAction::NewClaudeWith { dir, dir_name } => {
                 self.remember_pick(&dir, &dir_name, cx);
                 self.open_new(true, dir, None, None, HostId::local(), Some(dir_name), None);
+            }
+            MenuAction::NewAgent { dir, agent } => {
+                let settings = cx.global::<SettingsStore>().settings();
+                let Some(agent) = settings.agents.iter().find(|known| known.name == agent) else { return };
+                let home = std::env::home_dir();
+                let env = agent.env.iter().map(|(key, value)| {
+                    (key.clone(), expand_home(Path::new(value), home.as_deref()).to_string_lossy().into_owned())
+                });
+                let launch = PaneLaunch {
+                    program: agent.command.clone(),
+                    args: agent.args.clone(),
+                    env: env.collect(),
+                    ..PaneLaunch::shell(dir, &ShellSettings::default())
+                };
+                self.open_launch(launch, None, None, HostId::local(), None, window, cx);
             }
             MenuAction::NewInProject { name, claude: true } => self.new_claude_in_project(&name, window, cx),
             MenuAction::NewInProject { name, claude: false } => {

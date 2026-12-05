@@ -247,6 +247,19 @@ impl SidebarAtStart {
     }
 }
 
+/// Another coding agent (Codex, Gemini…) a folder's menu can start, run like a shell.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Agent {
+    /// Unique display name.
+    pub name: String,
+    /// Program.
+    pub command: String,
+    /// Arguments.
+    pub args: Vec<String>,
+    /// Extra environment variables, e.g. its own config dir for a separate account (`~` expanded at launch).
+    pub env: Vec<(String, String)>,
+}
+
 /// The shell new shell panes run.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct ShellSettings {
@@ -430,6 +443,8 @@ pub struct Settings {
     pub ssh_hosts: Vec<SshHost>,
     /// Shell for new shell panes.
     pub shell: ShellSettings,
+    /// Other coding agents.
+    pub agents: Vec<Agent>,
     /// Pinned folders, in order.
     pub favorites: Vec<PathBuf>,
     /// Window behaviour.
@@ -506,6 +521,7 @@ impl Default for Settings {
             folder_claude_dirs: BTreeMap::new(),
             ssh_hosts: Vec::new(),
             shell: ShellSettings::default(),
+            agents: Vec::new(),
             favorites: Vec::new(),
             window: WindowSettings {
                 restore_layout: true,
@@ -721,6 +737,37 @@ impl Reader {
                 Vec::new()
             }
         }
+    }
+
+    fn agents(&mut self, raw: &Map<String, Value>) -> Vec<Agent> {
+        let Some(Value::Array(items)) = raw.get("agents") else {
+            if raw.contains_key("agents") {
+                self.problem("agents", "expected a list".into());
+            }
+            return Vec::new();
+        };
+        let mut agents: Vec<Agent> = Vec::new();
+        for (index, item) in items.iter().enumerate() {
+            let key = format!("agents[{index}]");
+            let Value::Object(map) = item else {
+                self.problem(&key, "expected an object; dropped".into());
+                continue;
+            };
+            let prefix = format!("{key}.");
+            let name = self.string(map, &prefix, "name");
+            let command = self.string(map, &prefix, "command");
+            let args = self.strings(map, &prefix, "args");
+            let env = self.object(map, &prefix, "env");
+            let env = env.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect();
+            if name.is_empty() || command.is_empty() {
+                self.problem(&key, "needs a name and a command; dropped".into());
+            } else if agents.iter().any(|agent| agent.name == name) {
+                self.problem(&key, format!("the name \"{name}\" is used twice; dropped"));
+            } else {
+                agents.push(Agent { name, command, args, env });
+            }
+        }
+        agents
     }
 
     fn shortcuts(&mut self, raw: &Map<String, Value>) -> BTreeMap<String, Option<String>> {
@@ -984,6 +1031,7 @@ impl Reader {
         };
 
         let favorites = self.favorites(raw);
+        let agents = self.agents(raw);
 
         let map = self.object(raw, "", "window");
         let window = WindowSettings {
@@ -1042,6 +1090,7 @@ impl Reader {
             folder_claude_dirs,
             ssh_hosts,
             shell,
+            agents,
             favorites,
             window,
             last_prompt,
@@ -1774,6 +1823,21 @@ mod tests {
             read_json(&path),
             serde_json::json!({"shortcuts": {"splitRightClaude": null, "futureAction": "ctrl-x"}})
         );
+    }
+
+    #[test]
+    fn agents_are_read_with_their_env() {
+        let loaded = parse(
+            r#"{"agents": [
+                {"name": "Codex", "command": "codex", "env": {"CODEX_HOME": "~/.codex-work"}},
+                {"name": "Codex", "command": "x"},
+                {"name": "Gemini"}
+            ]}"#,
+        );
+        assert_eq!(loaded.problems.len(), 2, "a duplicate and one without a command");
+        let env = vec![("CODEX_HOME".to_string(), "~/.codex-work".to_string())];
+        let codex = Agent { name: "Codex".into(), command: "codex".into(), args: vec![], env };
+        assert_eq!(loaded.settings.unwrap().agents, vec![codex]);
     }
 
     #[test]
