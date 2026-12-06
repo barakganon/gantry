@@ -505,16 +505,17 @@ pub fn new_session_menu(settings: &Settings, account: Option<&str>, here: Option
     if items.len() < 2 && account.is_none() { Vec::new() } else { items }
 }
 
-/// "New Claude here with ▸" and the config dirs, when there are two or more.
-fn claude_with(dir: &Path, context: &MenuContext) -> Option<MenuItem> {
-    if context.dirs.len() < 2 {
+/// "New session here ▸": Claude with each config dir (the default and this folder's own marked), then the other
+/// agents. `None` when there is nothing to choose.
+fn new_session_here(dir: &Path, context: &MenuContext) -> Option<MenuItem> {
+    if context.dirs.len() < 2 && context.agents.is_empty() {
         return None;
     }
-    let items = context
+    let mut items: Vec<MenuItem> = context
         .dirs
         .iter()
         .map(|(name, default, remembered)| {
-            let mut label = name.clone();
+            let mut label = format!("Claude · {name}");
             if *default {
                 label.push_str(" (default)");
             }
@@ -524,7 +525,14 @@ fn claude_with(dir: &Path, context: &MenuContext) -> Option<MenuItem> {
             entry(&label, MenuAction::NewClaudeWith { dir: dir.to_path_buf(), dir_name: name.clone() })
         })
         .collect();
-    Some(MenuItem::Submenu { label: "New Claude here with".into(), items })
+    if context.dirs.len() < 2 {
+        let host = HostId::local();
+        items = vec![entry("Claude", MenuAction::NewHere { dir: dir.to_path_buf(), claude: true, host })];
+    }
+    items.push(MenuItem::Separator);
+    let agent = |name: &String| MenuAction::NewAgent { dir: dir.to_path_buf(), agent: name.clone() };
+    items.extend(context.agents.iter().map(|name| entry(name, agent(name))));
+    Some(MenuItem::Submenu { label: "New session here".into(), items: tidy(items) })
 }
 
 /// Copy folder path · Open dir · Open in VS Code; on a remote host only "Copy folder path (on <host>)".
@@ -537,11 +545,6 @@ fn folder_items(dir: &Path, vscode: Vec<String>, host: &HostId) -> Vec<MenuItem>
         entry("Open dir", MenuAction::OpenFolder(dir.to_path_buf())),
         entry("Open in VS Code", MenuAction::OpenInVsCode(vscode)),
     ]
-}
-
-/// "New Claude here with ▸" for a folder on this machine; remote hosts use their own Claude config.
-fn claude_with_on(dir: &Path, context: &MenuContext, host: &HostId) -> Option<MenuItem> {
-    host.is_local().then(|| claude_with(dir, context)).flatten()
 }
 
 /// Drop separators that lead, trail or follow another separator.
@@ -819,14 +822,9 @@ pub fn all_files_menu(
 pub fn project_menu(path: &Path, container: Option<&ContainerPlace>, context: &MenuContext) -> Vec<MenuItem> {
     let (host, dir) = split_project_key(path);
     let new_here = |claude| MenuAction::NewHere { dir: dir.clone(), claude, host: host.clone() };
-    let mut items = vec![entry("New Claude here", new_here(true))];
-    if container.is_none() {
-        items.extend(claude_with_on(path, context, &host));
-        if host.is_local() {
-            let agent = |name: &String| MenuAction::NewAgent { dir: dir.clone(), agent: name.clone() };
-            items.extend(context.agents.iter().map(|name| entry(&format!("New {name} here"), agent(name))));
-        }
-    }
+    // On this machine and outside a dev container: a choice of account and agent, when there is one.
+    let choice = (container.is_none() && host.is_local()).then(|| new_session_here(&dir, context)).flatten();
+    let mut items = vec![choice.unwrap_or_else(|| entry("New Claude here", new_here(true)))];
     items.push(entry("New terminal here", new_here(false)));
     if let Some(current) = context.project_color {
         items.push(color_menu(path, current));
@@ -1355,7 +1353,8 @@ mod tests {
     fn a_local_project_offers_the_other_agents() {
         let context = MenuContext { agents: vec!["Codex".into()], ..MenuContext::default() };
         let items = project_menu(Path::new("/r/app"), None, &context);
-        assert_eq!(labels(&items)[..3], ["New Claude here", "New Codex here", "New terminal here"]);
+        assert_eq!(labels(&items)[..2], ["New session here ▸", "New terminal here"]);
+        assert_eq!(submenu_labels(&items), ["Claude", "│", "Codex"]);
     }
 
     #[test]
@@ -1447,8 +1446,8 @@ mod tests {
         let one = MenuContext { dirs: vec![("Default".into(), true, false)], ..MenuContext::default() };
         assert!(submenu_labels(&project_menu(Path::new("/r/app"), None, &one)).is_empty());
         let items = project_menu(Path::new("/r/app"), None, &two_dirs(None));
-        assert_eq!(labels(&items)[..3], ["New Claude here", "New Claude here with ▸", "New terminal here"]);
-        assert_eq!(submenu_labels(&items), ["Personal (default)", "Work"]);
+        assert_eq!(labels(&items)[..2], ["New session here ▸", "New terminal here"]);
+        assert_eq!(submenu_labels(&items), ["Claude · Personal (default)", "Claude · Work"]);
         // Rows no longer offer the pick; it is on the project heading and the tab.
         assert!(submenu_labels(&row_menu(&live, ALONE, &two_dirs(None)).unwrap()).is_empty());
         assert!(submenu_labels(&row_menu(&pane_row(true, false), ALONE, &two_dirs(None)).unwrap()).is_empty());
@@ -1460,7 +1459,7 @@ mod tests {
     #[test]
     fn the_submenu_marks_the_default_and_the_remembered_dir() {
         let items = project_menu(Path::new("/r/app"), None, &two_dirs(Some(1)));
-        assert_eq!(submenu_labels(&items), ["Personal (default)", "Work ✓ this folder"]);
+        assert_eq!(submenu_labels(&items), ["Claude · Personal (default)", "Claude · Work ✓ this folder"]);
         let Some(MenuItem::Submenu { items, .. }) = items.iter().find(|item| matches!(item, MenuItem::Submenu { .. }))
         else {
             panic!()
@@ -1468,7 +1467,7 @@ mod tests {
         let MenuItem::Entry(work) = &items[1] else { panic!() };
         assert_eq!(work.action, MenuAction::NewClaudeWith { dir: "/r/app".into(), dir_name: "Work".into() });
         let remembered_default = project_menu(Path::new("/r/app"), None, &two_dirs(Some(0)));
-        assert_eq!(submenu_labels(&remembered_default)[0], "Personal (default) ✓ this folder");
+        assert_eq!(submenu_labels(&remembered_default)[0], "Claude · Personal (default) ✓ this folder");
     }
 
     #[test]
@@ -1628,7 +1627,7 @@ mod tests {
         let row = remote_session_row(SessionState::Managed { pane: 1 }, Tone::Idle, Some(4));
         let items = row_menu(&row, &|_| false, &two_dirs(None)).unwrap();
         let shown = labels(&items);
-        for hidden in ["Open dir", "Open in VS Code", "New Claude here with ▸"] {
+        for hidden in ["Open dir", "Open in VS Code", "New session here ▸"] {
             assert!(!shown.contains(&hidden.to_string()), "{hidden} in {shown:?}");
         }
         for kept in ["Copy folder path (on devbox)", "Copy session id", "Close pane"] {
