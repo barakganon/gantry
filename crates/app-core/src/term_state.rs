@@ -417,6 +417,11 @@ impl TermState {
         text.trim_end().to_string()
     }
 
+    /// The viewport's size: (columns, rows).
+    pub fn grid_size(&self) -> (usize, usize) {
+        (self.term.columns(), self.term.screen_lines())
+    }
+
     /// Viewport `(col, row)` of the cursor, if it is visible on screen.
     pub fn cursor_cell(&self) -> Option<(usize, usize)> {
         let point = self.term.grid().cursor.point;

@@ -26,6 +26,41 @@ pub fn link_at(line: &str, col: usize) -> Option<Link> {
     })
 }
 
+/// A link's cells: per row, its columns.
+pub type LinkCells = Vec<(usize, Range<usize>)>;
+
+/// The link covering `col` of row `row` (of `rows`, each `cols` wide; `text` gives a row's text), followed across
+/// rows that wrap: a row filled to its last column runs on into the next row when that one starts with a character.
+/// Its cells, per row, and the URL.
+pub fn link_across(
+    text: &dyn Fn(usize) -> String,
+    rows: usize,
+    cols: usize,
+    row: usize,
+    col: usize,
+) -> Option<(LinkCells, String)> {
+    let full = |row: usize| text(row).chars().count() >= cols;
+    let starts = |row: usize| text(row).chars().next().is_some_and(|c| !c.is_whitespace());
+    let mut first = row;
+    while first > 0 && full(first - 1) && starts(first) {
+        first -= 1;
+    }
+    let mut last = row;
+    while last + 1 < rows && full(last) && starts(last + 1) {
+        last += 1;
+    }
+    let joined: String = (first..=last).map(|row| format!("{:cols$}", text(row))).collect();
+    let link = link_at(&joined, (row - first) * cols + col)?;
+    let cells = (first..=last)
+        .filter_map(|row| {
+            let start = (row - first) * cols;
+            let cells = link.cols.start.max(start)..link.cols.end.min(start + cols);
+            (!cells.is_empty()).then(|| (row, cells.start - start..cells.end - start))
+        })
+        .collect();
+    Some((cells, link.url))
+}
+
 static PATH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"[^\s"'`<>()\[\]{}|│,;]+"#).expect("valid path regex"));
 static LINE_SUFFIX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(.+?)(?::(\d+))?(?::(\d+))?$").expect("valid line suffix regex"));
@@ -131,6 +166,17 @@ mod tests {
     fn link_reports_its_column_range() {
         let link = link_at("see https://x.io/p now", 6).unwrap();
         assert_eq!((link.cols, link.url.as_str()), (4..18, "https://x.io/p"));
+    }
+
+    #[test]
+    fn a_link_wrapped_over_rows_is_found_from_any_of_them() {
+        let rows = ["see https:/", "/x.io/a/b/c", "d) after", "  https://y"];
+        let text = |row: usize| rows[row].to_string();
+        let whole = Some((vec![(0, 4..11), (1, 0..11), (2, 0..1)], "https://x.io/a/b/cd".to_string()));
+        assert_eq!(link_across(&text, 4, 11, 0, 6), whole);
+        assert_eq!(link_across(&text, 4, 11, 2, 0), whole);
+        assert_eq!(link_across(&text, 4, 11, 2, 4), None);
+        assert_eq!(link_across(&text, 4, 11, 3, 4), Some((vec![(3, 2..11)], "https://y".to_string())));
     }
 
     #[test]

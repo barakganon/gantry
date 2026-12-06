@@ -34,7 +34,7 @@ use app_core::snapshot::{CellStyle, Rgb, ScreenSnapshot, row_spans};
 use app_core::term_state::{Reach, TermState};
 use app_core::text_field::TextField;
 use app_core::theme_colors::{deepen, mix, terminal_palette};
-use app_core::url::{link_at, path_at};
+use app_core::url::{link_across, path_at};
 use app_core::workspace::PaneLaunch;
 use daemon::client::{ClientEvent, DaemonClient};
 use gpui::{
@@ -269,7 +269,7 @@ pub struct TerminalView {
     /// Cell of a plain single click, which moves the prompt's cursor there when released without dragging.
     click_cell: Option<(u16, u16)>,
     mouse_position: Option<Point<Pixels>>,
-    hovered_link: Option<(u16, Range<usize>)>,
+    hovered_link: Option<LinkRows>,
     /// Misspelled words of prompt rows, by row text, so a redraw does not ask the spell checker again.
     spell_cache: Vec<(String, Vec<Range<usize>>)>,
     /// The open right-click menu of the prompt line, and the misspelled word's row and columns it was opened on.
@@ -1119,18 +1119,21 @@ impl TerminalView {
     }
 
     /// What Cmd+click at a cell opens: a URL, or a path on this machine that exists (relative to the pane's folder).
-    fn link_target_at(&self, col: u16, row: u16) -> Option<(Range<usize>, LinkTarget)> {
-        let text = self.term.row_text(row);
-        if let Some(link) = link_at(&text, col as usize) {
-            return Some((link.cols, LinkTarget::Url(link.url)));
+    fn link_target_at(&self, col: u16, row: u16) -> Option<(LinkRows, LinkTarget)> {
+        let (cols, rows) = self.term.grid_size();
+        let row_text = |row: usize| self.term.row_text(row as u16);
+        if let Some((cells, url)) = link_across(&row_text, rows, cols, row as usize, col as usize) {
+            let cells = cells.into_iter().map(|(row, cols)| (row as u16, cols)).collect();
+            return Some((cells, LinkTarget::Url(url)));
         }
+        let text = self.term.row_text(row);
         if self.remote || self.launch.container.is_some() {
             return None;
         }
         let link = path_at(&text, col as usize)?;
         let home = std::env::var_os("HOME").map(PathBuf::from);
         let path = self.launch.cwd.join(expand_home(Path::new(&link.path), home.as_deref()));
-        path.exists().then_some((link.cols, LinkTarget::Path(path, link.line, link.column)))
+        path.exists().then_some((vec![(row, link.cols)], LinkTarget::Path(path, link.line, link.column)))
     }
 
     /// Underline the link under the mouse while the link modifier (Ctrl, or Cmd on macOS) is held.
@@ -1139,7 +1142,7 @@ impl TerminalView {
             .mouse_position
             .filter(|_| link_modifier(modifiers))
             .and_then(|position| self.logical_cell_at(position))
-            .and_then(|(col, row, _)| self.link_target_at(col, row).map(|(cols, _)| (row, cols)));
+            .and_then(|(col, row, _)| self.link_target_at(col, row).map(|(cells, _)| cells));
         if hovered != self.hovered_link {
             self.hovered_link = hovered;
             cx.notify();
@@ -1479,11 +1482,11 @@ impl Render for TerminalView {
             self.scrollbar_scrolled(cx);
         }
         let mut snapshot = self.term.snapshot();
-        if let Some((row, cols)) = &self.hovered_link
-            && let Some(cells) = snapshot.rows.get_mut(*row as usize)
-        {
-            for cell in cells.iter_mut().take(cols.end).skip(cols.start) {
-                cell.style.underline = true;
+        for (row, cols) in self.hovered_link.iter().flatten() {
+            if let Some(cells) = snapshot.rows.get_mut(*row as usize) {
+                for cell in cells.iter_mut().take(cols.end).skip(cols.start) {
+                    cell.style.underline = true;
+                }
             }
         }
         for (row, cols) in self.misspelled_words() {
@@ -1883,6 +1886,9 @@ fn report_button(button: MouseButton) -> Option<mouse::Button> {
 fn report_mods(modifiers: Modifiers) -> MouseMods {
     MouseMods { alt: modifiers.alt, ctrl: modifiers.control }
 }
+
+/// A link's cells on screen: per viewport row, its columns.
+type LinkRows = Vec<(u16, Range<usize>)>;
 
 fn link_modifier(modifiers: Modifiers) -> bool {
     modifiers.control || modifiers.platform
