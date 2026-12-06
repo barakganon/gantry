@@ -707,7 +707,7 @@ impl TerminalView {
             return;
         }
         if let Some(id) = editing_action(keystroke, cx)
-            && !self.term.alt_screen()
+            && (!self.term.alt_screen() || self.launch.is_claude())
         {
             match edit_bytes(id) {
                 _ if id == "undoEdit" && self.undo_replace(cx) => {}
