@@ -545,7 +545,8 @@ impl TerminalView {
         let mouse_selection = self.prompt_select.is_none() && self.term.selection_text().is_some();
         let cursor = self.term.prompt_cursor();
         if id == "selectLine" {
-            let line = self.term.prompt_line();
+            // Claude's whole input box, else the shell's prompt line.
+            let line = self.term.prompt_box().or_else(|| self.term.prompt_line());
             match line {
                 Some((anchor, focus)) if !mouse_selection && self.prompt_select != line => {
                     self.term.select_cells(anchor, focus);

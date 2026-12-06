@@ -458,6 +458,15 @@ impl TermState {
         Some(((first, 0), (last, self.clamp_to_text(last, cols))))
     }
 
+    /// Claude's whole input box (between its `─` rules), as `prompt_line` gives one line: the first row's start to
+    /// the end of the last row's text. `None` outside such a box.
+    pub fn prompt_box(&self) -> Option<((usize, usize), (usize, usize))> {
+        let rows = self.input_box_rows()?;
+        let ruled = rows.start > 0 && rows.end < self.term.screen_lines();
+        let last = rows.clone().rev().find(|&row| !self.row_text(row as u16).trim().is_empty()).filter(|_| ruled)?;
+        Some(((rows.start, 0), (last, self.clamp_to_text(last, self.term.columns()))))
+    }
+
     /// The prompt line's text up to the cursor, when the cursor is at its end.
     pub fn prompt_text_at_end(&self) -> Option<String> {
         let (_, end) = self.prompt_line()?;
@@ -791,6 +800,16 @@ mod tests {
         assert_eq!(t.box_moves_to(0, 2), Some((-1, -2)), "the indent is the row's start");
         assert_eq!(t.box_moves_to(5, 0), None, "the rule is not in the box");
         assert_eq!(t.box_moves_to(5, 3), None, "the cursor's own row");
+    }
+
+    #[test]
+    fn the_prompt_box_spans_every_row_between_the_rules() {
+        let mut t = TermState::new(20, 6);
+        t.feed(b"\xe2\x94\x80\xe2\x94\x80\r\n> first line\r\n  ab\r\n  third one\r\n\xe2\x94\x80\xe2\x94\x80\x1b[3;5H");
+        assert_eq!(t.prompt_box(), Some(((1, 0), (3, 11))));
+        let mut plain = TermState::new(10, 3);
+        plain.feed(b"$ ls");
+        assert_eq!(plain.prompt_box(), None, "no input box in a shell");
     }
 
     #[test]
