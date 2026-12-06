@@ -141,6 +141,8 @@ pub(super) enum DialogAction {
     RenameInput { leaf: NodeId },
     /// Rename the Claude session of `leaf` to `name`: 0 stops the pane and restarts it with `--name`.
     RenameSession { leaf: NodeId, name: String },
+    /// Move the conversation of `leaf` to config dir `dir`: 0 stops the pane and resumes it there.
+    MoveToAccount { leaf: NodeId, dir: PathBuf },
     /// A notice: nothing to do with the answer.
     Ack,
 }
@@ -153,6 +155,8 @@ pub(super) enum RenameStage {
     Draining(String),
     /// It restarted with `--name` at this time; an error exit soon after means Claude refused the flag.
     Started(Instant),
+    /// The pane was asked to stop; when it exits its conversation moves to this config dir and resumes there.
+    Moving(PathBuf),
 }
 
 /// What a new session needs once its dev container question is answered.

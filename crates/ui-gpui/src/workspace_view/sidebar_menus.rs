@@ -188,6 +188,22 @@ impl WorkspaceView {
                 self.sync_unseen(cx);
                 cx.notify();
             }
+            MenuAction::MoveToAccount { leaf, account } => {
+                let current = self.workspace.leaves.get(&leaf).and_then(|entry| {
+                    let known =
+                        entry.session.as_deref().and_then(|id| self.sidebar.read(cx).sessions().get(&entry.host, id));
+                    known
+                        .and_then(|info| info.claude_dir.clone())
+                        .or_else(|| entry.launch.claude_dir.clone())
+                        .or_else(|| self.daemon_dir.clone())
+                });
+                let dir = self.dirs.dirs.iter().find(|dir| dir.name == account).map(|dir| dir.path.clone());
+                // Already there: nothing to move.
+                if let Some(dir) = dir.filter(|dir| current.as_ref() != Some(dir)) {
+                    let action = DialogAction::MoveToAccount { leaf, dir };
+                    self.open_dialog(dialogs::move_to_account(&account), action, window, cx);
+                }
+            }
             MenuAction::RenamePane(leaf) if self.is_claude_leaf(leaf) => {
                 let current = self.sidebar.read(cx).leaf_title(leaf).unwrap_or_default();
                 self.open_dialog(dialogs::rename_input(&current), DialogAction::RenameInput { leaf }, window, cx);

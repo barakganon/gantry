@@ -55,6 +55,7 @@ impl WorkspaceView {
                         self.save(cx);
                         match self.renames.remove(&leaf) {
                             Some(RenameStage::Stopping(name)) => self.restart_named(leaf, name, window, cx),
+                            Some(RenameStage::Moving(dir)) => self.restart_moved(leaf, dir, window, cx),
                             Some(RenameStage::Started(at)) if *code != 0 && at.elapsed() < Duration::from_secs(3) => {
                                 let spec = dialogs::rename_failed(host.remote_name());
                                 self.open_dialog(spec, DialogAction::Ack, window, cx);

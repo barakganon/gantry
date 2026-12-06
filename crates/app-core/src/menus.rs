@@ -59,6 +59,13 @@ pub enum MenuAction {
     MarkRead(NodeId),
     /// Rename a shell pane.
     RenamePane(NodeId),
+    /// Move the Claude conversation of a pane to the account (config dir) of this name.
+    MoveToAccount {
+        /// The pane.
+        leaf: NodeId,
+        /// The account's name.
+        account: String,
+    },
     /// Rename a tab.
     RenameTab(usize),
     /// Close one pane.
@@ -686,6 +693,14 @@ pub fn row_menu(row: &Row, alone: &dyn Fn(NodeId) -> bool, context: &MenuContext
                 items.push(entry("Open preview", MenuAction::OpenPreview(*leaf)));
             }
             items.extend(pane_color_menu(context));
+            // A local conversation in a pane can move to another account.
+            if let (Some(leaf), None, true) =
+                (leaf, &session.container, session.host.is_local() && context.dirs.len() > 1)
+            {
+                items.extend(context.dirs.iter().map(|(name, ..)| {
+                    entry(&format!("Move to {name}"), MenuAction::MoveToAccount { leaf: *leaf, account: name.clone() })
+                }));
+            }
             items.push(entry("Copy session id", MenuAction::Copy(session.id.clone())));
             items.extend(folder_items(&session.cwd, vscode, &session.host));
             if let Some(leaf) = leaf {

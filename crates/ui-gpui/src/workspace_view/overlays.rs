@@ -302,6 +302,16 @@ impl WorkspaceView {
                     self.renames.insert(leaf, RenameStage::Stopping(name));
                 }
             }
+            DialogAction::MoveToAccount { leaf, dir } if index == 0 => {
+                match self.workspace.leaves.get(&leaf).and_then(|entry| entry.key()) {
+                    Some(key) if let Some(client) = self.client(&key.host) => {
+                        client.kill(key.pane);
+                        self.renames.insert(leaf, RenameStage::Moving(dir));
+                    }
+                    _ => self.restart_moved(leaf, dir, window, cx),
+                }
+            }
+            DialogAction::MoveToAccount { .. } => {}
             DialogAction::TakeOver { host, session, target } => {
                 if index == 0
                     && let Some(client) = self.client(&host)

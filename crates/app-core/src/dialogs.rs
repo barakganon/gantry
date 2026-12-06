@@ -239,6 +239,23 @@ pub fn rename_failed(host: Option<&str>) -> DialogSpec {
     )
 }
 
+/// Move a conversation to another account.
+pub fn move_to_account(account: &str) -> DialogSpec {
+    spec(
+        format!("Move this conversation to {account}?"),
+        Some(format!(
+            "Claude restarts in this pane and the conversation continues signed in as {account}. Its history moves \
+             there, so everything in it is sent to that account."
+        )),
+        Layout::Pills,
+        vec![
+            choice("Move and restart", None, ChoiceStyle::Primary, true),
+            choice("Cancel", None, ChoiceStyle::Cancel, false),
+        ],
+        1,
+    )
+}
+
 /// Close a tab with running processes.
 pub fn close_tab(running: usize) -> DialogSpec {
     spec(

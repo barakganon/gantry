@@ -36,6 +36,31 @@ impl WorkspaceView {
         self.renames.insert(leaf, RenameStage::Started(Instant::now()));
     }
 
+    /// Move the stopped Claude `leaf`'s conversation to config dir `dir` and resume it there.
+    pub(super) fn restart_moved(&mut self, leaf: NodeId, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(entry) = self.workspace.leaves.get(&leaf) else { return };
+        let Some(session) = entry.session.clone() else { return };
+        let known = self.sidebar.read(cx).sessions().get(&entry.host, &session).cloned();
+        let from = known
+            .as_ref()
+            .and_then(|info| info.claude_dir.clone())
+            .or_else(|| entry.launch.claude_dir.clone())
+            .or_else(|| self.daemon_dir.clone());
+        let moved = match from.filter(|from| *from != dir) {
+            Some(from) => app_core::workspace::move_transcript(&from, &dir, &session),
+            None => Ok(true),
+        };
+        let launch = match moved {
+            Ok(resumable) => entry.rerun_resolved(resumable, Some(&dir), &self.dirs, self.daemon_dir.as_deref()),
+            Err(error) => {
+                let spec = dialogs::notice("Couldn't move the conversation", &error.to_string());
+                self.open_dialog(spec, DialogAction::Ack, window, cx);
+                return;
+            }
+        };
+        self.start_leaf(leaf, launch, window, cx);
+    }
+
     /// Restart the renamed dev container panes of `host` whose old Claude is gone, after a session list change.
     pub(super) fn restart_drained(&mut self, host: &HostId, window: &mut Window, cx: &mut Context<Self>) {
         let drained: Vec<NodeId> = self

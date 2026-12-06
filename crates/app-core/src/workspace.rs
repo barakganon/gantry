@@ -57,6 +57,28 @@ pub struct ClaudeDirs {
     pub default: usize,
 }
 
+/// Move the transcript of `session` (`projects/<folder>/<session>.jsonl` and its `<session>/` folder) from config
+/// dir `from` to the same place under `to`. False when `from` has no transcript of it.
+pub fn move_transcript(from: &Path, to: &Path, session: &str) -> std::io::Result<bool> {
+    let file = format!("{session}.jsonl");
+    let Ok(folders) = std::fs::read_dir(from.join("projects")) else { return Ok(false) };
+    let Some(folder) = folders
+        .flatten()
+        .map(|entry| entry.file_name())
+        .find(|name| from.join("projects").join(name).join(&file).is_file())
+    else {
+        return Ok(false);
+    };
+    let (source, target) = (from.join("projects").join(&folder), to.join("projects").join(&folder));
+    std::fs::create_dir_all(&target)?;
+    for name in [file.as_str(), session] {
+        if source.join(name).exists() {
+            std::fs::rename(source.join(name), target.join(name))?;
+        }
+    }
+    Ok(true)
+}
+
 /// One config dir with its path expanded.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResolvedDir {
@@ -2131,6 +2153,23 @@ pub fn restore(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn move_transcript_moves_the_session_file_and_folder_to_the_same_project_folder() {
+        let root = std::env::temp_dir().join(format!("gantry-move-{}", std::process::id()));
+        let (from, to) = (root.join("work"), root.join("personal"));
+        let project = from.join("projects/-r-app");
+        std::fs::create_dir_all(project.join("abc/subagents")).unwrap();
+        std::fs::write(project.join("abc.jsonl"), "{}").unwrap();
+        std::fs::write(project.join("other.jsonl"), "{}").unwrap();
+        assert!(move_transcript(&from, &to, "abc").unwrap());
+        assert!(to.join("projects/-r-app/abc.jsonl").is_file());
+        assert!(to.join("projects/-r-app/abc/subagents").is_dir());
+        assert!(!project.join("abc.jsonl").exists());
+        assert!(project.join("other.jsonl").exists());
+        assert!(!move_transcript(&from, &to, "missing").unwrap());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     use super::*;
     use crate::settings::ClaudeDir;
 
