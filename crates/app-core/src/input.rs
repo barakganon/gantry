@@ -297,6 +297,25 @@ impl Marker {
     }
 }
 
+/// Claude wraps long input itself, so a row continues the one above when that row's text left no room for this
+/// row's first word in `width` cells. Returns how many of the `above` rows join `line`, and the joined line.
+pub fn join_wrapped(above: &[String], line: &str, width: usize) -> (usize, String) {
+    let text = |row: &str| row.chars().skip(2).collect::<String>();
+    let mut joined = line.to_string();
+    let mut taken = 0;
+    for row in above.iter().rev() {
+        let rest = text(&joined);
+        let word = rest.split(' ').next().unwrap_or_default().chars().count();
+        let prev = text(row).trim_end().chars().count();
+        if rest.starts_with(' ') || word == 0 || prev + 1 + word <= width.saturating_sub(4) {
+            break;
+        }
+        joined = format!("{} {}", row.trim_end(), rest);
+        taken += 1;
+    }
+    (taken, joined)
+}
+
 /// What `key` does at the end of the prompt line `line` (text up to the cursor), with the input box's rows `above`
 /// it; each still starts with the prompt sign or the two-cell indent. Lists number `1.`, `a.`, `i.` by level, or
 /// `1.1.` in outline; a newline continues the item, and on an empty one goes a level up or ends the list. `None`
@@ -379,6 +398,14 @@ mod tests {
 
     fn enc(name: &str, mods: &str, modes: KeyModes) -> Option<Vec<u8>> {
         encode_key(&key(name, mods), modes)
+    }
+
+    #[test]
+    fn join_wrapped_rows() {
+        let above = ["> 1. one".to_string(), "  2. a long item that fills the row".to_string()];
+        assert_eq!(join_wrapped(&above, "  wrapped", 40), (1, "  2. a long item that fills the row wrapped".into()));
+        assert_eq!(join_wrapped(&above, "  next", 80), (0, "  next".into()));
+        assert_eq!(join_wrapped(&above, "    nested", 40), (0, "    nested".into()));
     }
 
     #[test]

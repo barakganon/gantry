@@ -16,7 +16,8 @@ use app_core::dialogs::{BarState, BarTone, PaneBar, pane_bar};
 use app_core::host_state::HostCard;
 use app_core::image_paste;
 use app_core::input::{
-    KeyInput, ListKey, arrow_presses, closing_pair, edit_bytes, encode_key, list_edit, row_presses, wrap_selection,
+    KeyInput, ListKey, arrow_presses, closing_pair, edit_bytes, encode_key, join_wrapped, list_edit, row_presses,
+    wrap_selection,
 };
 use app_core::layout::{PaneSize, grid_dims};
 use app_core::menus::{self, MenuAction};
@@ -614,7 +615,10 @@ impl TerminalView {
         if !self.launch.is_claude() {
             return None;
         }
-        let edit = list_edit(&self.term.input_box_rows_above(), &self.term.prompt_text_at_end()?, key)?;
+        let mut above = self.term.input_box_rows_above();
+        let (taken, line) = join_wrapped(&above, &self.term.prompt_text_at_end()?, self.term.grid_size().0);
+        above.truncate(above.len() - taken);
+        let edit = list_edit(&above, &line, key)?;
         let newline = if edit.newline { encode_key(input, self.term.key_modes())? } else { Vec::new() };
         Some([vec![0x7f; edit.erase], newline, edit.text.into_bytes()].concat())
     }
