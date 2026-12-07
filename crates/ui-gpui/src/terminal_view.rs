@@ -116,11 +116,12 @@ pub(crate) fn pane_font(family: Option<&str>) -> Font {
     pane_font
 }
 
-/// An empty terminal of the given size, in the current theme's colors.
-fn new_term(cols: u16, rows: u16, cx: &App) -> TermState {
+/// An empty terminal of the given size, in the current theme's colors. `claude`: fullscreen Claude's prompt edits too.
+fn new_term(cols: u16, rows: u16, claude: bool, cx: &App) -> TermState {
     let lines = cx.global::<SettingsStore>().settings().window.scrollback as usize;
     let mut term = TermState::with_scrollback(cols, rows, lines);
     term.set_palette(terminal_palette(theme(cx).preset));
+    term.set_alt_prompt(claude);
     term
 }
 
@@ -309,7 +310,7 @@ impl TerminalView {
     ) -> Self {
         TerminalView {
             focus_handle: cx.focus_handle(),
-            term: new_term(80, 24, cx),
+            term: new_term(80, 24, launch.is_claude(), cx),
             client,
             pane: None,
             launch,
@@ -370,7 +371,7 @@ impl TerminalView {
         self.host_card = None;
         self.launch = launch;
         self.state = PaneState::Live;
-        self.term = new_term(self.size.grid.0, self.size.grid.1, cx);
+        self.term = new_term(self.size.grid.0, self.size.grid.1, self.launch.is_claude(), cx);
         self.title = None;
         self.size.sent = None;
         if let Some((cols, rows, width, height)) = resize_on_attach(self.size.grid, self.cell)
@@ -407,7 +408,7 @@ impl TerminalView {
             ClientEvent::PasteImageSaved { path, .. } => self.paste_text(path, cx),
             ClientEvent::PasteImageFailed { reason, .. } => tracing::warn!("pasted image not saved: {reason}"),
             ClientEvent::Resync { cols, rows, .. } => {
-                self.term = new_term(*cols, *rows, cx);
+                self.term = new_term(*cols, *rows, self.launch.is_claude(), cx);
                 // The next layout pass resizes to the window if it differs. What was sent stays: the daemon may
                 // already have a newer size than this replay's.
                 self.size.grid = (*cols, *rows);

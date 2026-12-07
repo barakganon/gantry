@@ -125,6 +125,8 @@ pub struct TermState {
     anchor: Option<(Point, Side)>,
     /// The selection's moving end, for Shift+arrows.
     focus: Option<Point>,
+    /// The program keeps its cursor at the prompt's caret in the alternate screen too (fullscreen Claude).
+    alt_prompt: bool,
 }
 
 impl TermState {
@@ -154,7 +156,13 @@ impl TermState {
             cell_size: (0, 0),
             anchor: None,
             focus: None,
+            alt_prompt: false,
         }
+    }
+
+    /// Treat the cursor as the prompt's caret in the alternate screen too.
+    pub fn set_alt_prompt(&mut self, on: bool) {
+        self.alt_prompt = on;
     }
 
     /// Use `palette` from now on, including for color query answers.
@@ -599,9 +607,10 @@ impl TermState {
         self.update_selection((last % cols) as u16, (last / cols) as u16, true);
     }
 
-    /// The cursor's viewport cell (`(row, col)`), when it sits at a prompt: main screen, not scrolled back.
+    /// The cursor's viewport cell (`(row, col)`), when it sits at a prompt: main screen (or `alt_prompt`), not
+    /// scrolled back.
     pub fn prompt_cursor(&self) -> Option<(usize, usize)> {
-        if self.alt_screen() || self.term.grid().display_offset() != 0 {
+        if (self.alt_screen() && !self.alt_prompt) || self.term.grid().display_offset() != 0 {
             return None;
         }
         self.cursor_cell().map(|(col, row)| (row, col))
@@ -1114,6 +1123,15 @@ mod tests {
         assert!(!t.alt_screen());
         t.feed(b"\x1b[?1049h");
         assert!(t.alt_screen());
+    }
+
+    #[test]
+    fn alt_prompt_keeps_the_caret_in_fullscreen() {
+        let mut t = TermState::new(20, 5);
+        t.feed(b"\x1b[?1049h\x1b[3;3Hhi");
+        assert_eq!(t.prompt_cursor(), None);
+        t.set_alt_prompt(true);
+        assert_eq!(t.prompt_cursor(), Some((2, 4)));
     }
 
     #[test]
