@@ -852,13 +852,14 @@ impl TerminalView {
         self.send_input(&bytes, cx);
     }
 
-    /// Misspelled words (row, columns) on the prompt line of a Claude pane, but the one being typed.
+    /// Misspelled words (row, columns) in the input box of a Claude pane (else its prompt line), but the one being
+    /// typed.
     fn misspelled_words(&mut self) -> Vec<(u16, Range<usize>)> {
         if !self.launch.is_claude() {
             return Vec::new();
         }
         let (Some(((first, _), (last, _))), Some((cursor_row, cursor_col))) =
-            (self.term.prompt_line(), self.term.prompt_cursor())
+            (self.term.prompt_box().or_else(|| self.term.prompt_line()), self.term.prompt_cursor())
         else {
             return Vec::new();
         };
@@ -981,7 +982,16 @@ impl TerminalView {
             MenuAction::ReplaceWord(word) => {
                 self.term.select_cells((row as usize, cols.start), (row as usize, cols.end));
                 let original = self.term.selection_text();
-                if let (Some(mut bytes), Some(original)) = (self.delete_prompt_selection(), original) {
+                let app_cursor = self.term.key_modes().app_cursor;
+                // On another row of the input box: go to the word's end, then delete it there.
+                let elsewhere = || {
+                    let (rows, chars) = self.term.box_moves_to(cols.end as u16, row)?;
+                    let mut bytes = [row_presses(rows, app_cursor), arrow_presses(chars, app_cursor)].concat();
+                    bytes.extend(std::iter::repeat_n(0x7f, cols.len()));
+                    Some(bytes)
+                };
+                if let (Some(mut bytes), Some(original)) = (self.delete_prompt_selection().or_else(elsewhere), original)
+                {
                     bytes.extend_from_slice(word.as_bytes());
                     self.send_input(&bytes, cx);
                     self.replaced = Some((original, word.clone()));
