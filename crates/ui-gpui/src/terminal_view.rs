@@ -1132,6 +1132,20 @@ impl TerminalView {
         if event.button != MouseButton::Left {
             return;
         }
+        // Shift-click on the prompt with nothing selected by the mouse: from the cursor (or the keyboard selection's
+        // start), as in a text editor.
+        if event.modifiers.shift
+            && !(event.modifiers.control || event.modifiers.alt)
+            && (self.prompt_select.is_some() || self.term.selection_text().is_none())
+            && let Some(carets) =
+                self.term.prompt_click_select(self.prompt_select.map(|(anchor, _)| anchor), col, row, right_half)
+        {
+            self.click_cell = None;
+            self.prompt_select = Some(carets);
+            self.drag.selection_press();
+            cx.notify();
+            return;
+        }
         if event.modifiers.shift
             && !event.modifiers.control
             && self.term.extend_selection(col, row, right_half, event.modifiers.alt)

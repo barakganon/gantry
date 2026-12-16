@@ -602,6 +602,39 @@ impl TermState {
         Some((anchor, moved))
     }
 
+    /// Shift-click in Claude's input box, or on a shell's prompt line: select from `from` (the caret a keyboard
+    /// selection started at), else the cursor, to the clicked cell, clamped to the text. Returns the `(anchor, focus)`
+    /// carets, or `None` when the click is outside or selects nothing.
+    pub fn prompt_click_select(
+        &mut self,
+        from: Option<(usize, usize)>,
+        col: u16,
+        row: u16,
+        right_half: bool,
+    ) -> Option<((usize, usize), (usize, usize))> {
+        let cursor = self.prompt_cursor()?;
+        let (first, last, indent) = match self.prompt_box() {
+            Some((first, last)) => (first, last, 2),
+            None => {
+                let (first, last) = self.prompt_line()?;
+                (first, last, 0)
+            }
+        };
+        let row = row as usize;
+        if !(first.0..=last.0).contains(&row) {
+            return None;
+        }
+        let col = (col as usize + usize::from(right_half)).max(indent);
+        let focus = (row, self.clamp_to_text(row, col).max(indent));
+        let anchor = from.unwrap_or(cursor);
+        if anchor == focus {
+            return None;
+        }
+        self.select_cells(anchor, focus);
+        self.focus = Some(self.viewport_point(focus.1 as u16, focus.0 as u16));
+        Some((anchor, focus))
+    }
+
     /// Characters in columns `cols` of viewport `row`; wide characters count once.
     fn chars_in_row(&self, row: usize, cols: std::ops::Range<usize>) -> usize {
         let line = &self.term.grid()[Line(row as i32)];
@@ -971,6 +1004,31 @@ mod tests {
         t.start_selection(0, 0, false);
         t.update_selection(1, 0, true);
         assert_eq!(t.box_select_rows(None, false), None, "a selection outside the box is left to the scrollback");
+    }
+
+    #[test]
+    fn shift_click_in_the_input_box_selects_from_the_cursor() {
+        let mut t = TermState::new(20, 7);
+        t.feed(
+            b"old output\r\n\xe2\x94\x80\xe2\x94\x80\r\n> first line\r\n  ab\r\n  third one\r\n\xe2\x94\x80\xe2\x94\x80\x1b[3;3H",
+        );
+        t.start_selection(0, 0, false);
+        t.update_selection(2, 0, true);
+        t.clear_selection();
+        let carets = t.prompt_click_select(None, 16, 2, false);
+        assert_eq!(
+            carets,
+            Some(((2, 2), (2, 12))),
+            "from the cursor, not the last selection; past the text is its end"
+        );
+        assert_eq!(t.selection_text().as_deref(), Some("first line"));
+        assert_eq!(t.prompt_click_select(None, 5, 3, true), Some(((2, 2), (3, 4))), "onto another row");
+        assert_eq!(
+            t.prompt_click_select(Some((4, 4)), 2, 4, false),
+            Some(((4, 4), (4, 2))),
+            "from a keyboard selection"
+        );
+        assert_eq!(t.prompt_click_select(None, 3, 0, false), None, "outside the box");
     }
 
     #[test]
