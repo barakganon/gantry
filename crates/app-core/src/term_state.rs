@@ -528,6 +528,43 @@ impl TermState {
         Some(((rows, chars), (back_rows, back_chars)))
     }
 
+    /// A selection in Claude's input box that `prompt_selection_edit` cannot reach (another row, or several), as an
+    /// edit: the moves (rows, then characters) from the cursor to just past its end, then this many Backspaces delete
+    /// it. Each row break inside it counts as one character, the newline or the space Claude wrapped at.
+    pub fn box_selection_edit(&self) -> Option<((i32, i32), usize)> {
+        const INDENT: usize = 2;
+        let cursor = self.prompt_cursor()?;
+        let range = self.term.selection.as_ref()?.to_range(&self.term)?;
+        if range.start.line.0 < 0 {
+            return None;
+        }
+        let rows = self.input_box_rows()?;
+        let (start_row, end_row) = (range.start.line.0 as usize, range.end.line.0 as usize);
+        if !rows.contains(&start_row) || !rows.contains(&end_row) {
+            return None;
+        }
+        let text_end = |row: usize| self.clamp_to_text(row, self.term.columns()).max(INDENT);
+        let start = range.start.column.0.clamp(INDENT, text_end(start_row));
+        let end = (range.end.column.0 + 1).clamp(INDENT, text_end(end_row));
+        let length = if start_row == end_row {
+            self.chars_in_row(start_row, start..end)
+        } else {
+            self.chars_in_row(start_row, start..text_end(start_row))
+                + (start_row + 1..end_row).map(|row| self.chars_in_row(row, INDENT..text_end(row))).sum::<usize>()
+                + self.chars_in_row(end_row, INDENT..end)
+                + (end_row - start_row)
+        };
+        let (rows, chars, _) = self.box_path(cursor, (end_row, end), (0, 0))?;
+        (length > 0).then_some(((rows, chars), length))
+    }
+
+    /// Characters in columns `cols` of viewport `row`; wide characters count once.
+    fn chars_in_row(&self, row: usize, cols: std::ops::Range<usize>) -> usize {
+        let line = &self.term.grid()[Line(row as i32)];
+        cols.filter(|&col| col < self.term.columns() && !line[Column(col)].flags.contains(Flags::WIDE_CHAR_SPACER))
+            .count()
+    }
+
     /// Rows, then characters, from cell `from` to cell `to` (`(row, col)`) in Claude's input box, and the column it
     /// lands on. Each row passed pulls the cursor back to its end when shorter, as Claude's editor does; `grown` adds
     /// characters to one row's end.
@@ -838,6 +875,30 @@ mod tests {
         t.start_selection(3, 2, false);
         t.update_selection(3, 2, true);
         assert_eq!(t.box_selection_moves(), None, "one row is the prompt line's case");
+    }
+
+    #[test]
+    fn a_selection_elsewhere_in_the_input_box_becomes_moves_and_backspaces() {
+        let mut t = TermState::new(20, 6);
+        t.feed(
+            b"\xe2\x94\x80\xe2\x94\x80\r\n> first line\r\n  ab\r\n  third one\r\n\xe2\x94\x80\xe2\x94\x80\x1b[4;12H",
+        );
+        t.start_selection(2, 1, false);
+        t.update_selection(6, 1, true);
+        assert_eq!(
+            t.box_selection_edit(),
+            Some(((-2, 3), 5)),
+            "\"first\": up two rows (landing at col 4), right to its end, 5 deletes"
+        );
+        t.start_selection(8, 1, false);
+        t.update_selection(3, 2, true);
+        assert_eq!(t.box_selection_edit(), Some(((-1, 0), 7)), "\"line\\nab\": the row break is one more");
+        t.start_selection(2, 1, false);
+        t.update_selection(10, 3, true);
+        assert_eq!(t.box_selection_edit(), Some(((0, 0), 23)), "three rows, ending at the cursor");
+        t.start_selection(0, 0, false);
+        t.update_selection(1, 0, true);
+        assert_eq!(t.box_selection_edit(), None, "the rule above the box");
     }
 
     #[test]

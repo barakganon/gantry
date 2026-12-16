@@ -576,10 +576,18 @@ impl TerminalView {
         true
     }
 
-    /// Keys that delete the selection, when it lies on the prompt's line: arrows to its end, then Backspaces.
+    /// Keys that delete the selection, when it lies on the prompt's line or anywhere in Claude's input box: arrows to
+    /// its end, then Backspaces.
     fn delete_prompt_selection(&self) -> Option<Vec<u8>> {
-        let (moves, length) = self.term.prompt_selection_edit()?;
-        let mut bytes = arrow_presses(moves, self.term.key_modes().app_cursor);
+        let app_cursor = self.term.key_modes().app_cursor;
+        let (mut bytes, length) = match self.term.prompt_selection_edit() {
+            Some((moves, length)) => (arrow_presses(moves, app_cursor), length),
+            None if self.launch.is_claude() => {
+                let ((rows, chars), length) = self.term.box_selection_edit()?;
+                ([row_presses(rows, app_cursor), arrow_presses(chars, app_cursor)].concat(), length)
+            }
+            None => return None,
+        };
         bytes.extend(std::iter::repeat_n(0x7f, length));
         Some(bytes)
     }
@@ -726,7 +734,13 @@ impl TerminalView {
             return;
         }
         if !(input.ctrl || input.alt || input.platform)
-            && let Some(bytes) = input.key_char.as_deref().and_then(|typed| self.wrap_prompt_selection(typed))
+            && let Some(typed) = input.key_char.as_deref().filter(|typed| !typed.chars().any(char::is_control))
+            && let Some(bytes) = self.wrap_prompt_selection(typed).or_else(|| {
+                // Typing over a selection on the prompt replaces it.
+                let mut bytes = self.delete_prompt_selection()?;
+                bytes.extend_from_slice(typed.as_bytes());
+                Some(bytes)
+            })
         {
             self.send_input(&bytes, cx);
             cx.stop_propagation();
@@ -916,7 +930,7 @@ impl TerminalView {
     ) -> bool {
         let row = word.as_ref().map_or(0, |(row, _)| *row);
         let typing = input_fate(&self.state) != InputFate::Drop;
-        let cut = typing && self.term.prompt_selection_edit().is_some();
+        let cut = typing && self.delete_prompt_selection().is_some();
         let rephrase = cut && self.launch.is_claude() && self.rephrase.is_none();
         let (text, cols) = match &word {
             Some((_, cols)) => (self.term.row_text(row), cols.clone()),
