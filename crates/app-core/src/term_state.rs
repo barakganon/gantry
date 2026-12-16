@@ -558,6 +558,50 @@ impl TermState {
         (length > 0).then_some(((rows, chars), length))
     }
 
+    /// Shift+Up/Down on a selection inside Claude's input box: its moving end goes one row up or down, keeping its
+    /// column, and never leaves the box: past the first row it stops at the box's start, past the last at its end.
+    /// `keyboard` is the selection made with Shift+arrows (`(anchor, focus)` carets); without it the mouse selection
+    /// is used. Returns the new carets, or `None` when the selection is not all in the box.
+    pub fn box_select_rows(
+        &mut self,
+        keyboard: Option<((usize, usize), (usize, usize))>,
+        down: bool,
+    ) -> Option<((usize, usize), (usize, usize))> {
+        const INDENT: usize = 2;
+        let (first, last) = self.prompt_box()?;
+        let in_box = |(row, col): (usize, usize)| (first..=last).contains(&(row, col.max(INDENT)));
+        let (anchor, focus) = match keyboard {
+            Some(carets) => carets,
+            None => {
+                let range = self.term.selection.as_ref()?.to_range(&self.term)?;
+                if range.start.line.0 < 0 {
+                    return None;
+                }
+                let start = (range.start.line.0 as usize, range.start.column.0);
+                let end = (range.end.line.0 as usize, range.end.column.0 + 1);
+                let end = (end.0, self.clamp_to_text(end.0, end.1));
+                match self.focus {
+                    Some(point) if point == range.start => (end, start),
+                    _ => (start, end),
+                }
+            }
+        };
+        if !in_box(anchor) || !in_box(focus) {
+            return None;
+        }
+        let row = if down { focus.0 + 1 } else { focus.0.wrapping_sub(1) };
+        let moved = if !down && (row < first.0 || focus.0 == 0) {
+            (first.0, INDENT)
+        } else if down && row > last.0 {
+            last
+        } else {
+            (row, focus.1.max(INDENT).min(self.clamp_to_text(row, self.term.columns()).max(INDENT)))
+        };
+        self.select_cells(anchor, moved);
+        self.focus = Some(self.viewport_point(moved.1 as u16, moved.0 as u16));
+        Some((anchor, moved))
+    }
+
     /// Characters in columns `cols` of viewport `row`; wide characters count once.
     fn chars_in_row(&self, row: usize, cols: std::ops::Range<usize>) -> usize {
         let line = &self.term.grid()[Line(row as i32)];
@@ -899,6 +943,34 @@ mod tests {
         t.start_selection(0, 0, false);
         t.update_selection(1, 0, true);
         assert_eq!(t.box_selection_edit(), None, "the rule above the box");
+    }
+
+    #[test]
+    fn shift_up_and_down_keep_a_selection_inside_the_input_box() {
+        let mut t = TermState::new(20, 6);
+        t.feed(
+            b"\xe2\x94\x80\xe2\x94\x80\r\n> first line\r\n  ab\r\n  third one\r\n\xe2\x94\x80\xe2\x94\x80\x1b[4;12H",
+        );
+        let cursor = t.prompt_cursor().unwrap();
+        let up = t.box_select_rows(Some((cursor, cursor)), false);
+        assert_eq!(up, Some(((3, 11), (2, 4))), "up one row, its column clamped to that row's text");
+        assert_eq!(t.selection_text().as_deref(), Some("\n  third one"));
+        let up = t.box_select_rows(up, false);
+        assert_eq!(up, Some(((3, 11), (1, 4))));
+        let up = t.box_select_rows(up, false);
+        assert_eq!(up, Some(((3, 11), (1, 2))), "past the first row: the box's start, not the conversation");
+        assert_eq!(t.box_select_rows(up, false), up, "and it stays there");
+        let down = t.box_select_rows(up, true);
+        assert_eq!(down, Some(((3, 11), (2, 2))));
+
+        t.start_selection(2, 3, false);
+        t.update_selection(6, 3, true);
+        let mouse = t.box_select_rows(None, false);
+        assert_eq!(mouse, Some(((3, 2), (2, 4))), "a mouse selection's moving end is its focus");
+
+        t.start_selection(0, 0, false);
+        t.update_selection(1, 0, true);
+        assert_eq!(t.box_select_rows(None, false), None, "a selection outside the box is left to the scrollback");
     }
 
     #[test]

@@ -711,6 +711,25 @@ impl TerminalView {
         if input.shift
             && !(input.ctrl || input.alt || input.platform)
             && matches!(input.key.as_str(), "up" | "down")
+            && self.launch.is_claude()
+            && let Some(carets) = self.term.box_select_rows(
+                // With nothing selected, the selection starts at the cursor.
+                self.prompt_select.or_else(|| {
+                    let cursor = self.term.prompt_cursor().filter(|_| self.term.selection_text().is_none())?;
+                    Some((cursor, cursor))
+                }),
+                input.key == "down",
+            )
+        {
+            // A selection in Claude's input box grows by rows but stays in the box.
+            self.prompt_select = Some(carets);
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
+        if input.shift
+            && !(input.ctrl || input.alt || input.platform)
+            && matches!(input.key.as_str(), "up" | "down")
             && self.prompt_select.is_none()
             && self.term.selection_text().is_some()
             && self.term.stretch_selection_rows(input.key == "down")
