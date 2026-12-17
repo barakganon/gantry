@@ -1138,10 +1138,13 @@ impl TerminalView {
         if event.button != MouseButton::Left {
             return;
         }
+        // Option drags a column block, except where the program takes the mouse: there Option is how you select.
+        let program_mouse = mouse_reaches_program(&self.state) && self.term.scroll_modes().mouse_report;
+        let block = event.modifiers.alt && !program_mouse;
         // Shift-click on the prompt with nothing selected by the mouse: from the cursor (or the keyboard selection's
         // start), as in a text editor.
         if event.modifiers.shift
-            && !(event.modifiers.control || event.modifiers.alt)
+            && !(event.modifiers.control || block)
             && (self.prompt_select.is_some() || self.term.selection_text().is_none())
             && let Some(carets) =
                 self.term.prompt_click_select(self.prompt_select.map(|(anchor, _)| anchor), col, row, right_half)
@@ -1152,9 +1155,7 @@ impl TerminalView {
             cx.notify();
             return;
         }
-        if event.modifiers.shift
-            && !event.modifiers.control
-            && self.term.extend_selection(col, row, right_half, event.modifiers.alt)
+        if event.modifiers.shift && !event.modifiers.control && self.term.extend_selection(col, row, right_half, block)
         {
             self.click_cell = None;
             self.prompt_select = None;
@@ -1165,7 +1166,7 @@ impl TerminalView {
         let plain = !(event.modifiers.shift || event.modifiers.alt || event.modifiers.control);
         self.click_cell = (plain && event.click_count == 1).then_some((col, row));
         self.prompt_select = None;
-        self.term.start_selection_by(col, row, right_half, event.click_count, event.modifiers.alt);
+        self.term.start_selection_by(col, row, right_half, event.click_count, block);
         self.drag.selection_press();
         cx.notify();
     }
@@ -1173,7 +1174,10 @@ impl TerminalView {
     /// Send `action` at `cell` to the program when its mouse mode asks for it. Shift keeps the mouse for selecting,
     /// except for the release of a press that was already reported.
     fn report(&mut self, action: MouseAction, modifiers: Modifiers, cell: Option<(u16, u16)>) -> bool {
-        if !mouse_reaches_program(&self.state) || modifiers.shift && !matches!(action, MouseAction::Release(_)) {
+        // Shift or Option keeps the mouse for selecting, as in other Mac terminals.
+        if !mouse_reaches_program(&self.state)
+            || (modifiers.shift || modifiers.alt) && !matches!(action, MouseAction::Release(_))
+        {
             return false;
         }
         let Some((col, row)) = cell else { return false };
@@ -1289,7 +1293,10 @@ impl TerminalView {
         }
         self.mouse_position = Some(event.position);
         self.update_hovered_link(event.modifiers, cx);
-        if self.term.scroll_modes().mouse_report && !event.modifiers.shift && !self.drag.selecting {
+        if self.term.scroll_modes().mouse_report
+            && !(event.modifiers.shift || event.modifiers.alt)
+            && !self.drag.selecting
+        {
             let cell = self.logical_cell_at(event.position).map(|(col, row, _)| (col, row));
             if cell.is_some() && cell != self.drag.reported_cell {
                 self.report(MouseAction::Motion(event.pressed_button.and_then(report_button)), event.modifiers, cell);

@@ -227,6 +227,31 @@ Default shortcuts. All of them can be changed in Settings.
 | Settings | `Ctrl+,` | `Cmd+,` |
 | Zoom in / out / reset | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | `Cmd+=` / `Cmd+-` / `Cmd+0` |
 
+### Selecting and editing in a pane (macOS)
+
+| Action | Keys |
+| --- | --- |
+| Select a character / word / to line start or end | `Shift+←/→` / `Option+Shift+←/→` / `Cmd+Shift+←/→` |
+| Select a row up or down (stays inside Claude's input box) | `Shift+↑/↓` |
+| Select Claude's whole input box (again: everything) | `Cmd+A` |
+| Select with the mouse, also in fullscreen Claude | `Shift` or `Option` + drag |
+| Select from the cursor (in the input box) or from the last click | `Shift+click` |
+| Word / line | double-click / triple-click |
+| Column block (where no program takes the mouse) | `Option+drag` |
+| Replace / delete the selection on the prompt | type / `Backspace` or `Delete` |
+| Wrap the selection in quotes or brackets | type `"` `'` `` ` `` `(` `[` `{` |
+| Cut / copy / paste | `Cmd+X` / `Cmd+C` / `Cmd+V` |
+| Move by word / to line start or end | `Option+←/→` / `Cmd+←/→` |
+| Delete to line start / to line end / the next word | `Cmd+Backspace` / `Cmd+Delete` / `Option+Delete` |
+| Undo | `Cmd+Z` |
+| New line, continuing a list (Claude) | `Shift+Enter` |
+| Indent / outdent a list item (Claude); `Option+Tab` numbers it `1.1.` | `Tab` / `Shift+Tab` |
+| Spelling suggestions at the cursor | `Option+Enter` |
+| Edit the prompt in an editor (Claude) | `Cmd+Shift+E` |
+| Paste long text in full / collapse or expand the last paste (Claude) | `Cmd+Shift+V` / `Cmd+Shift+P` |
+| Find in this pane (`Enter` older, `Shift+Enter` newer, `Esc` closes) | `Cmd+Shift+F` |
+| Open a link or path | `Cmd+click` |
+
 ## Configuration
 
 Everything you can change lives in the Settings panel: theme, fonts, colors, shortcuts, alerts and more. Open it with
