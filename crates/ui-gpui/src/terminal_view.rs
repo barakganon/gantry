@@ -14,6 +14,7 @@ use crate::theme::{RADIUS, Theme, UI_FONT, theme};
 use app_core::bidi::{RowOrder, logical_hit, to_display};
 use app_core::dialogs::{BarState, BarTone, PaneBar, pane_bar};
 use app_core::host_state::HostCard;
+use crate::clipboard_image;
 use app_core::image_paste;
 use app_core::input::{
     KeyInput, ListKey, arrow_presses, closing_pair, edit_bytes, encode_key, join_wrapped, list_edit, row_presses,
@@ -823,9 +824,34 @@ impl TerminalView {
         });
         match (files, item.text()) {
             (Some(paths), _) if self.paths_are_local() => self.paste_paths(&paths, cx),
+            // An image copied in a browser comes with its address as text: the image is what was meant.
+            (_, Some(text)) if self.launch.is_claude() && clipboard_image::text_is_label(&text) => {
+                match clipboard_image::image() {
+                    Some(png) => self.paste_image_bytes(png, cx),
+                    None => self.paste_text(&text, cx),
+                }
+            }
             (_, Some(text)) => self.paste_text(&text, cx),
             _ if has_image(&item) => self.paste_clipboard_image(&item, cx),
             _ => {}
+        }
+    }
+
+    /// An image the clipboard holds beside text, read from the system clipboard: `png` = its PNG bytes, if it has
+    /// them. A local pane gets Claude's image-paste key; elsewhere the PNG goes to the pane's daemon.
+    fn paste_image_bytes(&mut self, png: Option<Vec<u8>>, cx: &mut Context<Self>) {
+        if input_fate(&self.state) == InputFate::Drop {
+            return;
+        }
+        if self.paths_are_local() {
+            self.send_input(CLAUDE_IMAGE_PASTE_KEY, cx);
+            return;
+        }
+        let (Some(pane), Some(client)) = (self.pane, &self.client) else { return };
+        if image_paste::eligible(true, self.remote, self.launch.container.is_some(), client.paste_image())
+            && let Some(png) = png.filter(|png| image_paste::fits(png.len()))
+        {
+            client.save_paste_image(pane, protocol::message::ImageFormat::Png, png);
         }
     }
 

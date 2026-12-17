@@ -3,6 +3,7 @@
 mod alerts;
 mod askpass_view;
 mod assets;
+mod clipboard_image;
 mod color_picker_view;
 mod context_menu;
 mod dialog_view;
