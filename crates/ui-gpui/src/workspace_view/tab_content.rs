@@ -14,7 +14,7 @@ use gpui::{
 use protocol::host::HostId;
 use protocol::message::SessionStatus;
 
-use app_core::menus::{self, MenuAction, MenuEntry, MenuItem};
+use app_core::menus;
 use app_core::session_tree::{Activation, Tone, Unseen, display_path, leaf_tone, status_tone, tone_word};
 use app_core::shortcuts::{self, Platform};
 
@@ -32,24 +32,10 @@ use crate::theme::{
 };
 
 impl WorkspaceView {
-    /// The split right and split down buttons in the top right corner of a pane's terminal area (so under its
-    /// header): visible while the pane is hovered or focused, or while its popup is open.
-    fn split_buttons(
-        &self,
-        leaf: NodeId,
-        index: usize,
-        focused: bool,
-        theme: &Theme,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
+    /// A pane's buttons (Claude's diff panel, split right, split down, close), for its header row, or the title bar
+    /// when the tab has one pane: never over the terminal, where they would cover what the program draws.
+    pub(super) fn pane_buttons(&self, leaf: NodeId, index: usize, theme: &Theme, cx: &Context<Self>) -> Div {
         let settings = cx.global::<SettingsStore>().settings();
-        let popup_open = self.pane_menu.as_ref().is_some_and(|menu| {
-            matches!(
-                menu.items.first(),
-                Some(MenuItem::Entry(MenuEntry { action: MenuAction::SplitPane { leaf: open, .. }, .. })) if *open == leaf
-            )
-        });
-        let group = format!("pane-card-{index}");
         let can_split = self.workspace.can_split();
         let button = |axis: Axis, label: &'static str, shortcut: &'static str, icon: &'static str| {
             let platform = Platform::current();
@@ -134,17 +120,10 @@ impl WorkspaceView {
                 })
         });
         div()
-            .absolute()
-            .top(px(2.))
-            .right(px(4.))
+            .flex_none()
             .flex()
+            .items_center()
             .gap(px(2.))
-            .p(px(2.))
-            .rounded(px(RADIUS_SMALL))
-            // 70 % of the terminal color behind all buttons, so they read over text.
-            .bg(rgba((theme.tokens.terminal << 8) | 0xb3))
-            .opacity(if focused || popup_open { 1. } else { 0. })
-            .group_hover(group, |style| style.opacity(1.))
             .when_some(diff_button, |row, button| {
                 row.child(button).child(div().w(px(1.)).h(theme.ui(14.)).bg(rgb(theme.tokens.line)).self_center())
             })
@@ -510,6 +489,7 @@ impl WorkspaceView {
                         this.on_sidebar_event(SidebarEvent::PullOut(leaf), window, cx);
                     }))
                     .child(svg().path(POP_OUT_ICON).size(theme.ui(12.)).text_color(rgb(theme.tokens.muted)));
+                let buttons = self.pane_buttons(leaf, index, &theme, cx);
                 // While a pane is being dragged, an overlay takes the pointer from the terminal and tracks the drop.
                 let overlay = dragging_pane.then(|| {
                     div()
@@ -594,6 +574,7 @@ impl WorkspaceView {
                                                         memory,
                                                         picked,
                                                         pop_out,
+                                                        buttons,
                                                         title_field,
                                                         &theme,
                                                     )),
@@ -610,12 +591,7 @@ impl WorkspaceView {
                                         })
                                         .child(match (preview, view) {
                                             (Some(preview), _) => div().relative().flex_1().min_h_0().child(preview),
-                                            (None, view) => div()
-                                                .relative()
-                                                .flex_1()
-                                                .min_h_0()
-                                                .children(view)
-                                                .child(self.split_buttons(leaf, index, focused, &theme, cx)),
+                                            (None, view) => div().relative().flex_1().min_h_0().children(view),
                                         })
                                 }),
                         )
@@ -721,6 +697,7 @@ fn pane_header(
     memory: Option<u64>,
     picked: bool,
     pop_out: gpui::Stateful<Div>,
+    buttons: Div,
     title_field: Option<Div>,
     theme: &Theme,
 ) -> impl IntoElement {
@@ -784,6 +761,7 @@ fn pane_header(
         })
         .children(dir.map(|badge| dir_badge(&badge, theme)))
         .child(pop_out)
+        .child(buttons)
         .when(picked, |header| header.border_1().border_color(rgb(theme.tokens.accent)))
 }
 
