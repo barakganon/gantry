@@ -143,20 +143,33 @@ pub(super) enum DialogAction {
     RenameSession { leaf: NodeId, name: String },
     /// Move the conversation of `leaf` to config dir `dir`: 0 stops the pane and resumes it there.
     MoveToAccount { leaf: NodeId, dir: PathBuf },
+    /// Pause the Claude pane `leaf`: 1 marks it paused and stops its process.
+    Pause { leaf: NodeId },
+    /// Restart the Claude pane `leaf` with Chrome (`on`) or without: 0 sets it for the session and restarts the pane.
+    ChromeRestart { leaf: NodeId, on: bool },
     /// A notice: nothing to do with the answer.
     Ack,
 }
 
-/// Where the rename of a Claude pane stands.
-pub(super) enum RenameStage {
-    /// The pane was asked to stop; when it exits it restarts under this name.
-    Stopping(String),
-    /// The dev container pane exited; it restarts under this name once the Claude inside is gone.
-    Draining(String),
-    /// It restarted with `--name` at this time; an error exit soon after means Claude refused the flag.
-    Started(Instant),
-    /// The pane was asked to stop; when it exits its conversation moves to this config dir and resumes there.
-    Moving(PathBuf),
+/// Why a running Claude pane is restarted in place.
+#[derive(Clone)]
+pub(super) enum Restart {
+    /// A rename: the restart adds `--name` with this name.
+    Rename(String),
+    /// Chrome was turned on (`true`) or off for its session; the spawn adds `--chrome` from the set.
+    Chrome(bool),
+    /// A move to another account: the conversation moves to this config dir and resumes there.
+    Move(PathBuf),
+}
+
+/// Where the in-place restart of a Claude pane stands.
+pub(super) enum RestartStage {
+    /// The pane was asked to stop; when it exits it restarts.
+    Stopping(Restart),
+    /// The dev container pane exited; it restarts once the Claude inside is gone.
+    Draining(Restart),
+    /// It restarted at this time; an error exit soon after means Claude refused the new flag.
+    Started(Instant, Restart),
 }
 
 /// What a new session needs once its dev container question is answered.
@@ -377,6 +390,20 @@ pub struct WorkspaceView {
     preview_task: Option<Task<()>>,
     /// What each preview's sidebar entry last got (title, directory), to refresh it when it changes.
     preview_rows: HashMap<NodeId, (String, PathBuf)>,
+    /// The PDF helpers of this window, their page cache and bitmaps.
+    pdf: crate::pdf_renderer::PdfRenderers,
+    /// The newest version (file key) of each shown PDF whose bytes arrived.
+    pdf_latest: HashMap<app_core::preview_reads::FileKey, u64>,
+    /// The version each reloaded PDF showed before its newest one: its pages are drawn until the new ones arrive.
+    pdf_previous: HashMap<app_core::preview_reads::FileKey, u64>,
+    /// The bytes of each PDF version a preview shows or loads, to show it to the renderer again.
+    pdf_bytes: HashMap<u64, Arc<[u8]>>,
+    /// Every page bitmap the renderer delivered; its atlas tile is freed once nothing else holds it.
+    pdf_drawn: Vec<Arc<gpui::RenderImage>>,
+    /// The renderer's timer is running.
+    pdf_ticking: bool,
+    /// Passes the helpers' messages to the renderer as they arrive.
+    pdf_events: Option<Task<()>>,
     /// Spawn request id → leaf waiting for it.
     pending: HashMap<u64, NodeId>,
     next_request: u64,
@@ -546,8 +573,8 @@ pub struct WorkspaceView {
     memory_task: Option<Task<()>>,
     /// Take-over requests waiting for the host's daemon, by host and session.
     take_overs: HashMap<(HostId, String), TakeOverTarget>,
-    /// Claude panes being renamed (in memory only).
-    renames: HashMap<NodeId, RenameStage>,
+    /// Claude panes being restarted in place, for a rename or Chrome (in memory only).
+    restarts: HashMap<NodeId, RestartStage>,
     /// New sessions waiting for `ContainerFound`, by request id.
     pending_opens: HashMap<u64, PendingOpen>,
     /// The welcome screen's folder rows; dropped when the session lists, the settings or a tab change what they say.
@@ -710,6 +737,13 @@ impl WorkspaceView {
             watch_sent: HashMap::new(),
             watch_fresh: HashSet::new(),
             preview_rows: HashMap::new(),
+            pdf: crate::pdf_renderer::PdfRenderers::new(crate::pdf_renderer::HelperCommand::current()),
+            pdf_latest: HashMap::new(),
+            pdf_previous: HashMap::new(),
+            pdf_bytes: HashMap::new(),
+            pdf_drawn: Vec::new(),
+            pdf_ticking: false,
+            pdf_events: None,
             reads: Default::default(),
             decoded: HashMap::new(),
             parsing: HashMap::new(),
@@ -813,7 +847,7 @@ impl WorkspaceView {
             memory_focus: cx.focus_handle(),
             memory_task: None,
             take_overs: HashMap::new(),
-            renames: HashMap::new(),
+            restarts: HashMap::new(),
             pending_opens: HashMap::new(),
             welcome_items: RefCell::new(None),
             attention: AttentionTracker::default(),
@@ -843,6 +877,7 @@ impl WorkspaceView {
         this.git_task = Some(Self::start_git_timer(window, cx));
         this.memory_task = Some(Self::start_memory_timer(window, cx));
         this.preview_task = Some(Self::start_preview_timer(window, cx));
+        this.pdf_events = Some(this.start_pdf_events(cx));
         let leaves: Vec<NodeId> = this.workspace.leaves.keys().copied().collect();
         for leaf in leaves {
             if this.workspace.is_preview(leaf) {
@@ -865,7 +900,8 @@ impl WorkspaceView {
                 && !this.workspace.is_preview(*leaf)
                 && !restored.spawn.contains(leaf)
             {
-                slot.view.update(cx, |view, cx| view.exited(None, cx));
+                let paused = this.workspace.is_paused(*leaf);
+                slot.view.update(cx, |view, cx| view.ended(None, paused, cx));
             }
         }
         // The session list decides how each one resumes, so they wait for it.

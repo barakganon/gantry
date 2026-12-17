@@ -204,6 +204,25 @@ pub fn close_pane(is_claude: bool) -> DialogSpec {
     )
 }
 
+/// Pause the Claude session titled `title`, which stops it; `busy` = Claude is working on a turn or waiting for an
+/// answer. The answer 1 pauses.
+pub fn pause_session(title: &str, busy: bool) -> DialogSpec {
+    let mut spec = spec(
+        format!("Pause \"{title}\"?"),
+        Some("Claude and anything it started will be stopped. Resume it any time from the sidebar.".into()),
+        Layout::Pills,
+        vec![
+            choice("Cancel", None, ChoiceStyle::Cancel, false),
+            choice("Pause session", None, ChoiceStyle::Primary, true),
+        ],
+        0,
+    );
+    if busy {
+        spec.warning = Some("Claude is working right now. Its current turn will be cut off.".into());
+    }
+    spec
+}
+
 /// Rename a running Claude session, which restarts it; `busy` = Claude is working on a turn.
 pub fn rename_session(busy: bool) -> DialogSpec {
     let mut detail = "Claude restarts in this pane and the conversation continues under the new name.".to_string();
@@ -253,6 +272,30 @@ pub fn move_to_account(account: &str) -> DialogSpec {
             choice("Cancel", None, ChoiceStyle::Cancel, false),
         ],
         1,
+    )
+}
+
+/// Restart a running Claude session with Chrome (`on`) or without it; `busy` = Claude is working on a turn.
+pub fn chrome_restart(on: bool, busy: bool) -> DialogSpec {
+    let mut detail = "Claude restarts in this pane and the conversation continues.".to_string();
+    if busy {
+        detail.push_str(" Claude is working; restarting stops it.");
+    }
+    spec(
+        format!("Restart this session {} Chrome?", if on { "with" } else { "without" }),
+        Some(detail),
+        Layout::Pills,
+        vec![choice("Restart", None, ChoiceStyle::Primary, true), choice("Cancel", None, ChoiceStyle::Cancel, false)],
+        1,
+    )
+}
+
+/// The Claude restarted with `--chrome` (on SSH host `host`, `None` = this machine) exited with an error at once.
+pub fn chrome_failed(host: Option<&str>) -> DialogSpec {
+    let claude = host.map_or_else(|| "Claude".to_string(), |host| format!("Claude on {host}"));
+    notice(
+        "Couldn't turn on Chrome",
+        &format!("{claude} may not support --chrome. Resume conversation continues it without Chrome."),
     )
 }
 
@@ -419,6 +462,8 @@ pub enum BarState {
     Failed(String),
     /// The connection to the background service was lost.
     Disconnected,
+    /// The user paused the Claude session: it was stopped on purpose.
+    Paused,
 }
 
 /// The status dot of the pane bar.
@@ -484,6 +529,14 @@ pub fn pane_bar(state: &BarState, is_claude: bool) -> PaneBar {
             tone: BarTone::Error,
             rerun: None,
             close: false,
+        },
+        BarState::Paused => PaneBar {
+            title: "Paused".into(),
+            status: "Turned off to save memory".into(),
+            detail: None,
+            tone: BarTone::Neutral,
+            rerun: Some("Resume conversation".into()),
+            close: true,
         },
     }
 }
@@ -574,6 +627,27 @@ mod tests {
         assert_eq!(
             close_pane(false).detail.as_deref(),
             Some("A command is still running. Closing stops it; hiding keeps it running in the sidebar.")
+        );
+    }
+
+    #[test]
+    fn chrome_restart_copy() {
+        assert_eq!(chrome_restart(true, false).title, "Restart this session with Chrome?");
+        let d = chrome_restart(false, false);
+        assert_eq!(d.title, "Restart this session without Chrome?");
+        assert_eq!(d.detail.as_deref(), Some("Claude restarts in this pane and the conversation continues."));
+        assert_eq!(labels(&d), ["Restart", "Cancel"]);
+        assert_eq!(styles(&d), [ChoiceStyle::Primary, ChoiceStyle::Cancel]);
+        assert_eq!((focus(&d), d.escape, d.layout), (0, 1, Layout::Pills), "Enter confirms, Esc cancels");
+        assert!(chrome_restart(true, true).detail.unwrap().ends_with(" Claude is working; restarting stops it."));
+        assert_eq!(chrome_failed(None).title, "Couldn't turn on Chrome");
+        assert_eq!(
+            chrome_failed(None).detail.as_deref(),
+            Some("Claude may not support --chrome. Resume conversation continues it without Chrome.")
+        );
+        assert_eq!(
+            chrome_failed(Some("box")).detail.as_deref(),
+            Some("Claude on box may not support --chrome. Resume conversation continues it without Chrome.")
         );
     }
 
@@ -751,6 +825,8 @@ mod tests {
             rename_session(true),
             rename_failed(None),
             rename_input("t"),
+            chrome_restart(true, true),
+            chrome_failed(None),
         ];
         for spec in &all {
             let focused: Vec<_> = spec.actions.iter().filter(|a| a.initial_focus).collect();
@@ -781,6 +857,34 @@ mod tests {
         let b = pane_bar(&BarState::Exited(None), false);
         assert_eq!((b.status.as_str(), b.tone), ("Ended while Gantry was closed", BarTone::Neutral));
         assert_eq!(pane_bar(&BarState::Exited(None), true).title, "Claude session ended");
+    }
+
+    #[test]
+    fn pause_session_copy() {
+        let d = pause_session("Fix CI", false);
+        assert_eq!(d.title, "Pause \"Fix CI\"?");
+        assert_eq!(
+            d.detail.as_deref(),
+            Some("Claude and anything it started will be stopped. Resume it any time from the sidebar.")
+        );
+        assert_eq!(d.warning, None);
+        assert_eq!(labels(&d), ["Cancel", "Pause session"]);
+        assert_eq!(styles(&d), [ChoiceStyle::Cancel, ChoiceStyle::Primary]);
+        assert_eq!((focus(&d), d.escape, d.layout), (1, 0, Layout::Pills), "Enter pauses, Esc cancels");
+        assert_eq!(
+            pause_session("Fix CI", true).warning.as_deref(),
+            Some("Claude is working right now. Its current turn will be cut off.")
+        );
+    }
+
+    #[test]
+    fn paused_pane_bar() {
+        let b = pane_bar(&BarState::Paused, true);
+        assert_eq!((b.title.as_str(), b.status.as_str()), ("Paused", "Turned off to save memory"));
+        assert_eq!(
+            (b.tone, b.rerun.as_deref(), b.close, b.detail),
+            (BarTone::Neutral, Some("Resume conversation"), true, None)
+        );
     }
 
     #[test]
