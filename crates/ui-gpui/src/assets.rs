@@ -22,6 +22,9 @@ pub(crate) const SPLIT_DOWN_ICON: &str = "icons/split-down.svg";
 /// The Gantry project's icon (three stacked layers), drawn by `sidebar_view`, `launcher_view` and `recents_view`.
 pub(crate) const LAYERS_ICON: &str = "icons/layers.svg";
 
+/// The pane header's diff panel button icon (a window with a plus and a minus).
+pub(crate) const DIFF_ICON: &str = "icons/diff.svg";
+
 /// The close pane button's icon (an X).
 pub(crate) const CLOSE_ICON: &str = "icons/close.svg";
 
@@ -88,6 +91,7 @@ impl AssetSource for Assets {
             SPLIT_RIGHT_ICON => Some(include_bytes!("../assets/icons/split-right.svg")),
             SPLIT_DOWN_ICON => Some(include_bytes!("../assets/icons/split-down.svg")),
             CLOSE_ICON => Some(include_bytes!("../assets/icons/close.svg")),
+            DIFF_ICON => Some(include_bytes!("../assets/icons/diff.svg")),
             POP_OUT_ICON => Some(include_bytes!("../assets/icons/pop-out.svg")),
             LAYERS_ICON => Some(include_bytes!("../assets/icons/layers.svg")),
             ARROW_DOWN_ICON => Some(include_bytes!("../assets/icons/arrow-down.svg")),

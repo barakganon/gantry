@@ -18,7 +18,7 @@ use app_core::menus::{self, MenuAction, MenuEntry, MenuItem};
 use app_core::session_tree::{Activation, Tone, Unseen, display_path, leaf_tone, status_tone, tone_word};
 use app_core::shortcuts::{self, Platform};
 
-use crate::assets::{CLOSE_ICON, FILE_ICON, POP_OUT_ICON, PROMPT_ICON, SPLIT_DOWN_ICON, SPLIT_RIGHT_ICON};
+use crate::assets::{CLOSE_ICON, DIFF_ICON, FILE_ICON, POP_OUT_ICON, PROMPT_ICON, SPLIT_DOWN_ICON, SPLIT_RIGHT_ICON};
 use crate::context_menu::OpenMenu;
 use crate::field;
 use crate::hover_card::{self, HoverCard};
@@ -104,6 +104,35 @@ impl WorkspaceView {
             files: None,
         };
         let danger = theme.tokens.danger;
+        let claude = self.slots.get(&leaf).map(|slot| slot.view.clone()).filter(|view| view.read(cx).is_claude());
+        let diff_button = claude.map(|view| {
+            let platform = Platform::current();
+            let title = match shortcuts::current("toggleDiffPanel", &settings.shortcuts, platform) {
+                Some(keystroke) => {
+                    format!("Show or hide the diff panel ({})", shortcuts::label(Some(&keystroke), platform))
+                }
+                None => "Show or hide the diff panel".to_string(),
+            };
+            let card =
+                HoverCard { title, status: None, dir: None, container: false, host: None, folder: None, files: None };
+            div()
+                .id(("Diff panel", index))
+                .flex_none()
+                .size(theme.ui(22.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(RADIUS_SMALL - 2.))
+                .cursor_pointer()
+                .hover(|style| style.bg(rgb(theme.tokens.raised)))
+                .tooltip(hover_card::tooltip(card))
+                .child(svg().path(DIFF_ICON).size(theme.ui(14.)).text_color(rgb(theme.tokens.muted)))
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    view.update(cx, |view, cx| view.toggle_diff_panel(cx));
+                    window.prevent_default();
+                    cx.stop_propagation();
+                })
+        });
         div()
             .absolute()
             .top(px(2.))
@@ -116,6 +145,7 @@ impl WorkspaceView {
             .bg(rgba((theme.tokens.terminal << 8) | 0xb3))
             .opacity(if focused || popup_open { 1. } else { 0. })
             .group_hover(group, |style| style.opacity(1.))
+            .children(diff_button)
             .child(button(Axis::Horizontal, "Split right", "splitRightClaude", SPLIT_RIGHT_ICON))
             .child(button(Axis::Vertical, "Split down", "splitDownClaude", SPLIT_DOWN_ICON))
             .child(div().w(px(1.)).h(theme.ui(14.)).bg(rgb(theme.tokens.line)).self_center())

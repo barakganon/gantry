@@ -52,9 +52,12 @@ use protocol::message::PaneId;
 
 #[allow(missing_docs)]
 mod terminal_actions {
-    gpui::actions!(terminal, [Copy, Cut, Paste, FindInPane, ZoomIn, ZoomOut, ZoomReset]);
+    gpui::actions!(terminal, [Copy, Cut, Paste, FindInPane, ToggleDiffPanel, ZoomIn, ZoomOut, ZoomReset]);
 }
-use terminal_actions::{Copy, Cut, FindInPane, Paste, ZoomIn, ZoomOut, ZoomReset};
+use terminal_actions::{Copy, Cut, FindInPane, Paste, ToggleDiffPanel, ZoomIn, ZoomOut, ZoomReset};
+
+/// The key Claude Code runs `/diff` on: Ctrl+X Ctrl+F, bound to `command:diff` in the account's keybindings.json.
+const DIFF_PANEL_KEYS: &[u8] = b"\x18\x06";
 
 /// The binding of a terminal action (`id` is its settings key) at `key`.
 pub(crate) fn terminal_binding(id: &str, key: &str) -> Option<KeyBinding> {
@@ -64,6 +67,7 @@ pub(crate) fn terminal_binding(id: &str, key: &str) -> Option<KeyBinding> {
         "cut" => KeyBinding::new(key, Cut, context),
         "paste" => KeyBinding::new(key, Paste, context),
         "findInPane" => KeyBinding::new(key, FindInPane, context),
+        "toggleDiffPanel" => KeyBinding::new(key, ToggleDiffPanel, context),
         "zoomIn" => KeyBinding::new(key, ZoomIn, context),
         "zoomOut" => KeyBinding::new(key, ZoomOut, context),
         "zoomReset" => KeyBinding::new(key, ZoomReset, context),
@@ -452,6 +456,18 @@ impl TerminalView {
     /// Whether a live process is running here.
     pub fn is_running(&self) -> bool {
         self.state == PaneState::Live
+    }
+
+    /// Show or hide Claude Code's diff panel beside the conversation, leaving the prompt as it is.
+    pub fn toggle_diff_panel(&mut self, cx: &mut Context<Self>) {
+        if self.launch.is_claude() && self.is_running() {
+            self.write_pty(DIFF_PANEL_KEYS);
+            cx.notify();
+        }
+    }
+
+    fn toggle_diff_action(&mut self, _: &ToggleDiffPanel, _window: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_diff_panel(cx);
     }
 
     /// Whether this pane runs Claude.
@@ -1635,6 +1651,7 @@ impl Render for TerminalView {
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::open_find))
+            .on_action(cx.listener(Self::toggle_diff_action))
             .when(self.paths_are_local(), |el| {
                 el.on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.paste_paths(paths, cx)))
             })

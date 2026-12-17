@@ -252,6 +252,7 @@ Default shortcuts. All of them can be changed in Settings.
 | Paste long text in full / collapse or expand the last paste (Claude) | `Cmd+Shift+V` / `Cmd+Shift+P` |
 | Find in this pane (`Enter` older, `Shift+Enter` newer, `Esc` closes) | `Cmd+Shift+F` |
 | Open a link or path | `Cmd+click` |
+| Show or hide Claude's diff panel (or the pane's diff button); needs `"ctrl+x ctrl+f": "command:diff"` in Claude's `keybindings.json` | `Cmd+Shift+D` |
 
 ## Configuration
 
