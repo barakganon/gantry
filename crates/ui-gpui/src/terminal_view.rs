@@ -1138,9 +1138,8 @@ impl TerminalView {
         if event.button != MouseButton::Left {
             return;
         }
-        // Option drags a column block, except where the program takes the mouse: there Option is how you select.
-        let program_mouse = mouse_reaches_program(&self.state) && self.term.scroll_modes().mouse_report;
-        let block = event.modifiers.alt && !program_mouse;
+        // Option drags a column block, also where the program takes the mouse.
+        let block = event.modifiers.alt;
         // Shift-click on the prompt with nothing selected by the mouse: from the cursor (or the keyboard selection's
         // start), as in a text editor.
         if event.modifiers.shift
@@ -1174,7 +1173,7 @@ impl TerminalView {
     /// Send `action` at `cell` to the program when its mouse mode asks for it. Shift keeps the mouse for selecting,
     /// except for the release of a press that was already reported.
     fn report(&mut self, action: MouseAction, modifiers: Modifiers, cell: Option<(u16, u16)>) -> bool {
-        // Shift or Option keeps the mouse for selecting, as in other Mac terminals.
+        // Shift keeps the mouse for selecting, and Option for a column block.
         if !mouse_reaches_program(&self.state)
             || (modifiers.shift || modifiers.alt) && !matches!(action, MouseAction::Release(_))
         {
