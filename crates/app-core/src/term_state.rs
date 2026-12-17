@@ -123,6 +123,8 @@ pub struct TermState {
     cell_size: (u16, u16),
     /// Where the last selection started, for Shift-click.
     anchor: Option<(Point, Side)>,
+    /// `anchor` is a click the program took (`note_click`), not the start of a selection.
+    program_click: bool,
     /// The selection's moving end, for Shift+arrows.
     focus: Option<Point>,
     /// The program keeps its cursor at the prompt's caret in the alternate screen too (fullscreen Claude).
@@ -155,6 +157,7 @@ impl TermState {
             palette: DARK,
             cell_size: (0, 0),
             anchor: None,
+            program_click: false,
             focus: None,
             alt_prompt: false,
         }
@@ -303,6 +306,7 @@ impl TermState {
         };
         let point = self.viewport_point(col, row);
         self.anchor = Some((point, side(right_half)));
+        self.program_click = false;
         self.focus = Some(point);
         self.term.selection = Some(Selection::new(kind, point, side(right_half)));
     }
@@ -621,7 +625,13 @@ impl TermState {
             }
         };
         let row = row as usize;
-        if !(first.0..=last.0).contains(&row) {
+        let rows = first.0..=last.0;
+        let offset = self.term.grid().display_offset() as i32;
+        let clicked_outside = |(point, _): &(Point, Side)| !rows.contains(&((point.line.0 + offset) as usize));
+        // After a click outside the prompt, Shift-click stretches from that click instead.
+        if !rows.contains(&row)
+            || self.program_click && self.anchor.as_ref().is_some_and(clicked_outside) && from.is_none()
+        {
             return None;
         }
         let col = (col as usize + usize::from(right_half)).max(indent);
@@ -633,6 +643,16 @@ impl TermState {
         self.select_cells(anchor, focus);
         self.focus = Some(self.viewport_point(focus.1 as u16, focus.0 as u16));
         Some((anchor, focus))
+    }
+
+    /// A click the program took (a mouse-reporting app such as fullscreen Claude): clear the selection and remember
+    /// the cell, so a Shift-click after it selects from there.
+    pub fn note_click(&mut self, col: u16, row: u16, right_half: bool) {
+        let point = self.viewport_point(col, row);
+        self.term.selection = None;
+        self.anchor = Some((point, side(right_half)));
+        self.program_click = true;
+        self.focus = Some(point);
     }
 
     /// Characters in columns `cols` of viewport `row`; wide characters count once.
@@ -1029,6 +1049,25 @@ mod tests {
             "from a keyboard selection"
         );
         assert_eq!(t.prompt_click_select(None, 3, 0, false), None, "outside the box");
+    }
+
+    #[test]
+    fn shift_click_after_a_click_the_program_took_selects_from_that_click() {
+        let mut t = TermState::new(20, 7);
+        t.feed(
+            b"old output\r\n\xe2\x94\x80\xe2\x94\x80\r\n> first line\r\n  ab\r\n  third one\r\n\xe2\x94\x80\xe2\x94\x80\x1b[3;3H",
+        );
+        t.start_selection(4, 3, false);
+        t.update_selection(8, 4, true);
+        t.note_click(4, 0, false);
+        assert_eq!(t.selection_text(), None, "the click clears the old selection");
+        assert_eq!(
+            t.prompt_click_select(None, 6, 2, false),
+            None,
+            "not from the cursor: the click was outside the box"
+        );
+        assert!(t.extend_selection(6, 0, false, false));
+        assert_eq!(t.selection_text().as_deref(), Some("ou"), "from the click, not from the old selection");
     }
 
     #[test]

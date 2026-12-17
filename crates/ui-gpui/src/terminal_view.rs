@@ -1126,6 +1126,12 @@ impl TerminalView {
             && self.report(MouseAction::Press(button), event.modifiers, Some((col, row)))
         {
             self.drag.reported_press(button, (col, row));
+            if event.button == MouseButton::Left {
+                // The program took the click, but a Shift-click after it still selects from here.
+                self.term.note_click(col, row, right_half);
+                self.prompt_select = None;
+                cx.notify();
+            }
             return;
         }
         self.drag = Drag::default();
