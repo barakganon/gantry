@@ -813,7 +813,27 @@ impl TerminalView {
         match (files, item.text()) {
             (Some(paths), _) if self.paths_are_local() => self.paste_paths(&paths, cx),
             (_, Some(text)) => self.paste_text(&text, cx),
+            _ if has_image(&item) => self.paste_clipboard_image(&item, cx),
             _ => {}
+        }
+    }
+
+    /// Cmd+V with only an image on the clipboard (a screenshot copied with Cmd+C) in a Claude pane: a local pane gets
+    /// Claude's own image-paste key, so Claude reads the clipboard and attaches the image; on an SSH host or in a dev
+    /// container the image goes to the pane's daemon, as with Ctrl+V.
+    fn paste_clipboard_image(&mut self, item: &ClipboardItem, cx: &mut Context<Self>) {
+        if !self.launch.is_claude() || input_fate(&self.state) == InputFate::Drop {
+            return;
+        }
+        if self.paths_are_local() {
+            self.send_input(CLAUDE_IMAGE_PASTE_KEY, cx);
+            return;
+        }
+        let (Some(pane), Some(client)) = (self.pane, &self.client) else { return };
+        if image_paste::eligible(true, self.remote, self.launch.container.is_some(), client.paste_image())
+            && let Some((format, bytes)) = image_for_paste(item)
+        {
+            client.save_paste_image(pane, format, bytes);
         }
     }
 
@@ -2126,6 +2146,14 @@ fn editing_action(keystroke: &gpui::Keystroke, cx: &App) -> Option<&'static str>
     })
 }
 
+/// The key Claude reads the clipboard's image on: Ctrl+V (Alt+V on Windows).
+const CLAUDE_IMAGE_PASTE_KEY: &[u8] = if cfg!(windows) { b"\x1bv" } else { b"\x16" };
+
+/// Whether the clipboard holds an image and no text.
+fn has_image(item: &ClipboardItem) -> bool {
+    item.text().is_none() && item.entries().iter().any(|entry| matches!(entry, ClipboardEntry::Image(_)))
+}
+
 /// The first image on the clipboard that the daemon can save: PNG, JPEG, GIF or WebP, within the size cap. A
 /// clipboard that also offers text is a text paste, left to the program.
 fn image_for_paste(item: &ClipboardItem) -> Option<(protocol::message::ImageFormat, Vec<u8>)> {
@@ -2174,6 +2202,15 @@ mod tests {
 
     fn image_item(format: gpui::ImageFormat, len: usize) -> ClipboardItem {
         ClipboardItem { entries: vec![ClipboardEntry::Image(gpui::Image { format, bytes: vec![7; len], id: 1 })] }
+    }
+
+    #[test]
+    fn an_image_without_text_is_an_image_paste() {
+        assert!(has_image(&image_item(gpui::ImageFormat::Tiff, 3)), "a copied screenshot can be TIFF");
+        assert!(!has_image(&ClipboardItem::new_string("hi".into())));
+        let mut both = image_item(gpui::ImageFormat::Png, 3);
+        both.entries.push(ClipboardEntry::String(gpui::ClipboardString::new("hi".into())));
+        assert!(!has_image(&both), "text wins");
     }
 
     #[test]

@@ -242,6 +242,7 @@ Default shortcuts. All of them can be changed in Settings.
 | Replace / delete the selection on the prompt | type / `Backspace` or `Delete` |
 | Wrap the selection in quotes or brackets | type `"` `'` `` ` `` `(` `[` `{` |
 | Cut / copy / paste | `Cmd+X` / `Cmd+C` / `Cmd+V` |
+| Paste a copied image (a screenshot copied with `Cmd+C`) into Claude as an attachment | `Cmd+V` |
 | Move by word / to line start or end | `Option+←/→` / `Cmd+←/→` |
 | Delete to line start / to line end / the next word | `Cmd+Backspace` / `Cmd+Delete` / `Option+Delete` |
 | Undo | `Cmd+Z` |
