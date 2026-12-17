@@ -1052,6 +1052,21 @@ mod tests {
     }
 
     #[test]
+    fn shift_option_click_and_drag_extend_from_the_last_click_as_a_column() {
+        let mut t = TermState::new(20, 4);
+        t.feed(b"abcdef\r\nghijkl\r\nmnopqr");
+        t.note_click(1, 0, false);
+        assert!(t.extend_selection(3, 1, true, true), "Shift+Option+click");
+        assert_eq!(t.selection_text().as_deref(), Some("bcd\nhij"));
+        t.update_selection(2, 2, true);
+        assert_eq!(t.selection_text().as_deref(), Some("bc\nhi\nno"), "dragging on keeps it a column");
+        t.start_selection_by(4, 0, false, 1, true);
+        t.update_selection(5, 1, true);
+        assert!(t.extend_selection(5, 2, true, true), "Shift+Option+drag grows an Option+drag block");
+        assert_eq!(t.selection_text().as_deref(), Some("ef\nkl\nqr"));
+    }
+
+    #[test]
     fn shift_click_after_a_click_the_program_took_selects_from_that_click() {
         let mut t = TermState::new(20, 7);
         t.feed(

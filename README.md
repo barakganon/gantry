@@ -237,7 +237,8 @@ Default shortcuts. All of them can be changed in Settings.
 | Select with the mouse, also in fullscreen Claude | `Shift+drag` |
 | Select from the cursor (in the input box) or from the last click | `Shift+click` |
 | Word / line | double-click / triple-click |
-| Column block, also in fullscreen Claude (`Option+Shift+click` extends it) | `Option+drag` |
+| Column block, also in fullscreen Claude | `Option+drag` |
+| Extend the selection as a column, from the last click or block | `Option+Shift+click` or `Option+Shift+drag` |
 | Replace / delete the selection on the prompt | type / `Backspace` or `Delete` |
 | Wrap the selection in quotes or brackets | type `"` `'` `` ` `` `(` `[` `{` |
 | Cut / copy / paste | `Cmd+X` / `Cmd+C` / `Cmd+V` |
