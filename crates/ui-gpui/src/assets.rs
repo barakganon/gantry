@@ -22,7 +22,7 @@ pub(crate) const SPLIT_DOWN_ICON: &str = "icons/split-down.svg";
 /// The Gantry project's icon (three stacked layers), drawn by `sidebar_view`, `launcher_view` and `recents_view`.
 pub(crate) const LAYERS_ICON: &str = "icons/layers.svg";
 
-/// The pane header's diff panel button icon (a window with a plus and a minus).
+/// The pane header's diff panel button icon (a plus over a minus).
 pub(crate) const DIFF_ICON: &str = "icons/diff.svg";
 
 /// The close pane button's icon (an X).
