@@ -20,7 +20,7 @@ use protocol::message::{SessionState, SessionStatus};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use app_core::menus::{self, MenuAction, MenuContext, MenuEntry, MenuItem, Shortcut};
+use app_core::menus::{self, MenuAction, MenuContext, MenuEntry, MenuItem, SessionKind, Shortcut};
 use app_core::session_tree::{Activation, Tone, Unseen, status_tone};
 use app_core::split_tree::{DropZone, NodeId};
 use app_core::workspace::{MAX_PANES_PER_TAB, PaneLaunch, grid_slot};
@@ -238,6 +238,13 @@ impl WorkspaceView {
                 self.open_new(true, dir, None, None, HostId::local(), Some(dir_name), None);
             }
             MenuAction::NewAgent { dir, agent } => self.open_agent(dir, &agent, window, cx),
+            MenuAction::NewSessionAs(SessionKind::Claude(name)) => {
+                // The launcher shows the account on its badge and opens with it, unless a row is switched.
+                self.show_launcher(true, window, cx);
+                if let Some((launcher, _)) = &self.launcher {
+                    launcher.update(cx, |launcher, cx| launcher.choose_dir(&name, cx));
+                }
+            }
             MenuAction::NewSessionAs(kind) => {
                 self.show_launcher(true, window, cx);
                 self.launch_as = Some(kind);

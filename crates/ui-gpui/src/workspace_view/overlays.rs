@@ -624,13 +624,9 @@ impl WorkspaceView {
                 self.open_agent(dir, &agent, window, cx)
             }
             LauncherEvent::Open { host, dir, claude, dir_pick, project } => {
-                let dir_pick = match launch_as {
-                    Some(SessionKind::Claude(name)) => Some(name),
-                    _ => dir_pick,
-                };
                 self.open_folder(host, dir, claude, dir_pick, project, window, cx)
             }
-            LauncherEvent::Browse { claude, project } => {
+            LauncherEvent::Browse { claude, dir_pick, project } => {
                 let picked = cx.prompt_for_paths(PathPromptOptions {
                     files: false,
                     directories: true,
@@ -643,7 +639,7 @@ impl WorkspaceView {
                         _ => None,
                     };
                     let _ = this.update_in(cx, |this, window, cx| match dir {
-                        Some(dir) => this.open_launcher_pick(claude, dir, None, project, cx),
+                        Some(dir) => this.open_launcher_pick(claude, dir, dir_pick, project, cx),
                         None => this.focus_current(window, cx),
                     });
                 })

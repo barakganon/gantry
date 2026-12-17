@@ -61,6 +61,8 @@ pub enum LauncherEvent {
     Browse {
         /// Claude (true) or a terminal.
         claude: bool,
+        /// The Claude config dir (by name) chosen before the launcher opened, if any.
+        dir_pick: Option<String>,
         /// The Gantry project the session goes into.
         project: Option<String>,
     },
@@ -187,6 +189,8 @@ pub struct LauncherView {
     memory: BTreeMap<PathBuf, String>,
     /// The dir chosen with the badge (Tab or the list), for the row it was chosen on.
     pick: Option<Pick>,
+    /// The dir every row starts with when it was chosen before the launcher opened ("New session" ▾ → an account).
+    chosen: Option<usize>,
     /// The badge's list of dirs is open.
     badge_open: bool,
 }
@@ -230,8 +234,16 @@ impl LauncherView {
             dirs,
             memory,
             pick: None,
+            chosen: None,
             badge_open: false,
         }
+    }
+
+    /// Start every row on the config dir `name` (an account picked before the launcher opened); a row's own pick
+    /// still wins.
+    pub fn choose_dir(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.chosen = self.dirs.dirs.iter().position(|dir| dir.name == name);
+        cx.notify();
     }
 
     /// The view waits for a host to connect.
@@ -442,7 +454,8 @@ impl LauncherView {
         if !self.claude_first || (missing && self.path_mode().is_none()) || self.dirs.dirs.len() < 2 {
             return None;
         }
-        let dir = pick_for(self.pick.as_ref(), &host, &folder).unwrap_or_else(|| self.resolved_dir(&folder));
+        let dir =
+            pick_for(self.pick.as_ref(), &host, &folder).or(self.chosen).unwrap_or_else(|| self.resolved_dir(&folder));
         Some((folder, dir))
     }
 
@@ -452,7 +465,9 @@ impl LauncherView {
         if !host.is_local() || !claude {
             return None;
         }
-        let pick = pick_for(self.pick.as_ref(), host, folder).filter(|pick| *pick != self.resolved_dir(folder))?;
+        let pick = pick_for(self.pick.as_ref(), host, folder)
+            .or(self.chosen)
+            .filter(|pick| *pick != self.resolved_dir(folder))?;
         Some(self.dirs.dirs[pick].name.clone())
     }
 
@@ -499,7 +514,8 @@ impl LauncherView {
         }
         let host = self.folder_host();
         if host.is_local() {
-            cx.emit(LauncherEvent::Browse { claude: self.claude_first, project: self.flow.project.clone() });
+            let dir_pick = self.chosen.map(|index| self.dirs.dirs[index].name.clone());
+            cx.emit(LauncherEvent::Browse { claude: self.claude_first, dir_pick, project: self.flow.project.clone() });
             return;
         }
         self.flow.to_browse(host);
